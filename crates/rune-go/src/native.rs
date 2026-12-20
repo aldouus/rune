@@ -5,6 +5,8 @@
 
 #![allow(unsafe_code)]
 
+mod replay;
+
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;

@@ -206,6 +206,22 @@ go run ./smoke
 It draws the initial frame automatically. Use `Click`, `Type`, `Enter`, and `Frame` to drive the app.
 [The counter test](example/app_test.go) shows the sequence. The smoke test opens a window and closes it after two layout reports.
 
+Use `Settle()` before checking a static view. It commits updates from event handlers and finishes motion.
+It reports an error if the handlers keep emitting events after 64 frames.
+Use individual `Frame` steps to inspect motion between commits.
+
+```go
+var screen []byte
+var button ui.Bounds
+err := ui.Replay(app,
+    ui.SetViewport(ui.Viewport{Width: 390, Height: 844, Scale: 2, SafeArea: [4]float32{47, 0, 34, 0}}),
+    ui.Settle(), ui.Inspect(2, &button), ui.Capture(1, &screen))
+```
+
+The capture contains the requested subtree at physical resolution. Pass the root ID to capture the entire view.
+The caller owns the PNG bytes. The CPU painter returns an error for unmounted nodes or unsupported content.
+`Pointer` accepts window coordinates in logical points for primary and secondary button tests.
+
 After a web build, run `node go/web/test.mjs` from the repository root with Node 24 or newer.
 This test checks the Rust export and drives the Go module with a simulated canvas host.
 Use a browser to verify actual drawing and input.
