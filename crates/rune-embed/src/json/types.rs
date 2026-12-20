@@ -4,6 +4,7 @@ use rune_json::{ArrayIter, Node};
 
 use super::{Decode, Encode, Error, Writer};
 use crate::content::{ImageFit, StrokeCap};
+use crate::input::GesturePhase;
 use crate::props::NodeProps;
 use crate::types::{
     ClipMode, ColorSpec, CursorKind, HostCommand, InputModeKind, ItemsAlign, Justify,
@@ -58,6 +59,9 @@ impl_unit_enum_json!(
 
 impl_unit_enum_json!(ImageFit, "ImageFit", [Fit => "fit", Fill => "fill", Stretch => "stretch"]);
 impl_unit_enum_json!(StrokeCap, "StrokeCap", [Round => "round", Butt => "butt", Square => "square"]);
+impl_unit_enum_json!(GesturePhase, "GesturePhase", [
+    Start => "start", Move => "move", End => "end", Cancel => "cancel"
+]);
 
 impl_unit_enum_json!(
     ItemsAlign,

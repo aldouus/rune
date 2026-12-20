@@ -2,6 +2,7 @@
 //! [`rune::memo::memo_with_hash`] and flushing queued [`TxCmd`]s onto [`rune::Tx`].
 
 mod content;
+mod input;
 
 use rune::{
     Color, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, TxHandler, col, edit_access_opt, el, row,
@@ -142,6 +143,7 @@ fn build_node_inner(store: &TreeStore, id: NodeId, node: &RetainedNode, depth: u
     out = apply_layout_props(out, props);
     out = apply_visual_props(out, props);
     out = apply_event_and_a11y_props(out, id, node.kind, props, store.wants_rect(id));
+    out = input::bind(out, id, props);
 
     if node.kind.is_container() && !node.children.is_empty() {
         let next_depth = depth.saturating_add(1);

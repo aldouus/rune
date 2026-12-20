@@ -143,6 +143,18 @@ pub struct NodeProps {
     pub label: Option<String>,
     pub role: Option<RoleKind>,
     pub test_id: Option<String>,
+    pub on_key: bool,
+    pub shortcuts: Option<Vec<String>>,
+    pub on_pointer_move: bool,
+    pub on_drag: bool,
+    pub on_long_press: bool,
+    pub on_secondary_press: bool,
+    pub on_back: bool,
+    pub on_lifecycle: bool,
+    pub modal: bool,
+    pub window_drag: bool,
+    pub checked: bool,
+    pub selected: bool,
     pub virtual_row_height: Option<f32>,
     pub on_scroll: bool,
     pub on_viewport: bool,
@@ -240,6 +252,18 @@ pub struct PropsPatch {
     pub label: PropChange<String>,
     pub role: PropChange<RoleKind>,
     pub test_id: PropChange<String>,
+    pub on_key: Option<bool>,
+    pub shortcuts: PropChange<Vec<String>>,
+    pub on_pointer_move: Option<bool>,
+    pub on_drag: Option<bool>,
+    pub on_long_press: Option<bool>,
+    pub on_secondary_press: Option<bool>,
+    pub on_back: Option<bool>,
+    pub on_lifecycle: Option<bool>,
+    pub modal: Option<bool>,
+    pub window_drag: Option<bool>,
+    pub checked: Option<bool>,
+    pub selected: Option<bool>,
     pub virtual_row_height: PropChange<f32>,
     pub on_scroll: Option<bool>,
     pub on_viewport: Option<bool>,
@@ -275,6 +299,9 @@ fn check_color(c: Option<&ColorSpec>) -> Result<(), PatchError> {
 }
 
 pub(crate) fn validate_props(p: &NodeProps, limits: Limits) -> Result<(), PatchError> {
+    if let Some(shortcuts) = &p.shortcuts {
+        crate::input::validate_shortcuts(shortcuts)?;
+    }
     if let Some(height) = p.virtual_row_height {
         check_row_height(height)?;
     }
@@ -316,6 +343,9 @@ fn check_box(size: [f32; 2]) -> Result<(), PatchError> {
 }
 
 pub(crate) fn validate_props_patch(p: &PropsPatch, limits: Limits) -> Result<(), PatchError> {
+    if let PropChange::Set(shortcuts) = &p.shortcuts {
+        crate::input::validate_shortcuts(shortcuts)?;
+    }
     if let PropChange::Set(height) = p.virtual_row_height {
         check_row_height(height)?;
     }
@@ -452,6 +482,8 @@ pub(crate) fn apply_props_patch(dst: &mut NodeProps, p: &PropsPatch, apply_value
     apply!(clone: spans paths pixels);
     apply!(bool: on_scroll on_viewport);
     apply!(f32: virtual_row_height);
+    apply!(bool: on_key on_pointer_move on_drag on_long_press on_secondary_press on_back on_lifecycle modal window_drag checked selected);
+    apply!(clone: shortcuts);
     c |= apply_clean(&mut dst.absolute, p.absolute, clean_pair);
     c |= apply_clean(&mut dst.corners, p.corners, clean_quad);
     c |= apply_clean(&mut dst.opacity, p.opacity, |o| {

@@ -1,7 +1,8 @@
 //! `rune-json` codec implementations for [`PropChange`], [`NodeProps`], and [`PropsPatch`].
 
-use rune_json::Node;
+use crate::input::{BackData, GesturePhase, KeyData, Modifiers, PointerData};
 use crate::{ScrollPosition, Viewport};
+use rune_json::Node;
 
 use super::{Decode, Encode, Error, Writer};
 use crate::content::{ImageFit, PixelBuffer, StrokeCap, TextSpan, VectorPath};
@@ -141,6 +142,18 @@ macro_rules! impl_props_patch_json {
     };
 }
 
+impl_default_struct_json!(KeyData, "KeyData", [
+    name:String, mods:Modifiers, repeated:bool, shortcut:Option<String>,
+]);
+impl_default_struct_json!(Modifiers, "Modifiers", [
+    cmd:bool,ctrl:bool,alt:bool,shift:bool,logo:bool,
+]);
+impl_default_struct_json!(PointerData, "PointerData", [
+    local:[f32;2],window:[f32;2],delta:[f32;2],velocity:[f32;2],touch:bool,mods:Modifiers,phase:GesturePhase,
+]);
+impl_default_struct_json!(BackData, "BackData", [
+    phase:GesturePhase,progress:f32,y:f32,right:bool,
+]);
 impl_default_struct_json!(Viewport, "Viewport", [
     width:f32,height:f32,scale:f32,dark:bool,safe_area:[f32;4],keyboard:f32,
 ]);
@@ -276,6 +289,18 @@ impl_default_struct_json!(
         label: Option<String>,
         role: Option<RoleKind>,
         test_id: Option<String>,
+        on_key: bool,
+        shortcuts: Option<Vec<String>>,
+        on_pointer_move: bool,
+        on_drag: bool,
+        on_long_press: bool,
+        on_secondary_press: bool,
+        on_back: bool,
+        on_lifecycle: bool,
+        modal: bool,
+        window_drag: bool,
+        checked: bool,
+        selected: bool,
         virtual_row_height: Option<f32>,
         on_scroll: bool,
         on_viewport: bool,
@@ -364,6 +389,18 @@ impl_props_patch_json!([
     label: PropChange<String> => PropChange::is_keep,
     role: PropChange<RoleKind> => PropChange::is_keep,
     test_id: PropChange<String> => PropChange::is_keep,
+    on_key: Option<bool> => Option::is_none,
+    shortcuts: PropChange<Vec<String>> => PropChange::is_keep,
+    on_pointer_move: Option<bool> => Option::is_none,
+    on_drag: Option<bool> => Option::is_none,
+    on_long_press: Option<bool> => Option::is_none,
+    on_secondary_press: Option<bool> => Option::is_none,
+    on_back: Option<bool> => Option::is_none,
+    on_lifecycle: Option<bool> => Option::is_none,
+    modal: Option<bool> => Option::is_none,
+    window_drag: Option<bool> => Option::is_none,
+    checked: Option<bool> => Option::is_none,
+    selected: Option<bool> => Option::is_none,
     virtual_row_height: PropChange<f32> => PropChange::is_keep,
     on_scroll: Option<bool> => Option::is_none,
     on_viewport: Option<bool> => Option::is_none,

@@ -38,6 +38,53 @@ func Enter() Step {
 	return Step{run: func(rt *C.RuneRuntime) error { return result(C.rune_go_key(rt, nil)) }}
 }
 
+// PressKey and ReleaseKey take a DOM KeyboardEvent.key name, such as "Enter",
+// "ArrowRight", or "k". Use Type to insert arbitrary text.
+func PressKey(name string, mods Modifiers) Step   { return stroke(name, mods, false) }
+func ReleaseKey(name string, mods Modifiers) Step { return stroke(name, mods, true) }
+func stroke(name string, mods Modifiers, up bool) Step {
+	return Step{run: func(rt *C.RuneRuntime) error {
+		if name == "" || strings.IndexByte(name, 0) >= 0 {
+			return errors.New("rune: invalid key name")
+		}
+		key := C.CString(name)
+		defer C.free(unsafe.Pointer(key))
+		var mask uint8
+		for i, held := range [...]bool{mods.Cmd, mods.Shift, mods.Alt, mods.Ctrl, mods.Logo} {
+			if held {
+				mask |= 1 << i
+			}
+		}
+		return result(C.rune_go_stroke(rt, key, C.uint8_t(mask), C.bool(up)))
+	}}
+}
+
+// Back sends a committed system back gesture.
+func Back() Step {
+	return Step{run: func(rt *C.RuneRuntime) error { return result(C.rune_go_back(rt)) }}
+}
+
+// Touch sends one finger sample in points. Use the same id until End or
+// Cancel. Seconds is a monotonic timestamp for velocity and gesture detection.
+func Touch(id uint64, phase GesturePhase, x, y float32, seconds float64) Step {
+	return Step{run: func(rt *C.RuneRuntime) error {
+		var action C.uint8_t
+		switch phase {
+		case Start:
+			action = 0
+		case Move:
+			action = 1
+		case End:
+			action = 2
+		case Cancel:
+			action = 3
+		default:
+			return errors.New("rune: unknown touch phase")
+		}
+		return result(C.rune_go_touch(rt, C.uint64_t(id), action, C.float(x), C.float(y), C.double(seconds)))
+	}}
+}
+
 // Replay runs the app without a window or GPU. It draws the initial frame
 // and delivers events after each step. Use Frame to commit handler updates.
 func Replay(a App, steps ...Step) error {

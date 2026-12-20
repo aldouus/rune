@@ -284,6 +284,13 @@ pub fn build_app(options: EmbedOptions) -> (App<EmbedState>, EmbedHandle) {
     let mut app = App::new(spec)
         .init(move || EmbedState::with_shared(limits, init_events, init_mounted))
         .window_options(win_opts)
+        .on_key_capture(|s, ev, tx| s.window_key(ev, false, tx))
+        .on_key_up_capture(|s, ev, tx| s.window_key(ev, true, tx))
+        .on_back_gesture(EmbedState::back)
+        .on_focus(|s, focus, _| s.window(crate::WindowEvent::Focus(focus)))
+        .on_visibility(|s, visible, _| s.window(crate::WindowEvent::Visible(visible)))
+        .on_open_url(|s, url, _| s.window(crate::WindowEvent::OpenUrl(url.to_owned())))
+        .on_network_change(|s, status, _| s.window(crate::WindowEvent::Online(status.is_online())))
         .on_quit(on_app_quit);
     if options.fit_content_height {
         app = app.fit_content_height();

@@ -1,6 +1,55 @@
 //! Replay owns the runtime on one locked thread. Capture returns independent
 //! bytes so Go can keep the image after the next frame or after shutdown.
 use super::{Error, NodeId, TestRuntime, checked};
+use rune::{BackGestureEvent, Key, KeyEvent, Mods};
+use std::ffi::{CStr, c_char};
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn rune_go_stroke(
+    rt: *mut TestRuntime,
+    name: *const c_char,
+    mask: u8,
+    up: bool,
+) -> Error {
+    checked(|| {
+        // SAFETY: the Go driver supplies a NUL-terminated DOM key name for this call.
+        let name = unsafe { CStr::from_ptr(name) }
+            .to_str()
+            .map_err(|e| e.to_string())?;
+        let mut key = rune::key_from_dom(name).ok_or_else(|| "Unknown key name".to_owned())?;
+        let mods = Mods {
+            cmd: mask & 1 != 0,
+            shift: mask & 2 != 0,
+            alt: mask & 4 != 0,
+            ctrl: mask & 8 != 0,
+            logo: mask & 16 != 0,
+        };
+        if mods.cmd
+            && let Key::Text(s) = &key
+            && let Some(c) = s.chars().next()
+        {
+            key = Key::Command(c);
+        }
+        let event = KeyEvent { key, mods };
+        // SAFETY: replay has exclusive runtime access on this thread.
+        let runtime = unsafe { &mut *rt };
+        if up {
+            runtime.key_up(event);
+        } else {
+            runtime.key(event);
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn rune_go_back(rt: *mut TestRuntime) -> Error {
+    checked(|| {
+        // SAFETY: replay has exclusive runtime access on this thread.
+        unsafe { &mut *rt }.back_gesture(BackGestureEvent::Committed);
+        Ok(())
+    })
+}
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rune_go_viewport(
@@ -49,6 +98,33 @@ unsafe extern "C" fn rune_go_pointer(rt: *mut TestRuntime, action: u8, x: f32, y
             4 => runtime.secondary_up(x, y),
             _ => return Err("Unknown pointer action".into()),
         }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn rune_go_touch(
+    rt: *mut TestRuntime,
+    id: u64,
+    action: u8,
+    x: f32,
+    y: f32,
+    seconds: f64,
+) -> Error {
+    use rune::TouchPhase;
+    checked(|| {
+        if !x.is_finite() || !y.is_finite() || !seconds.is_finite() || seconds < 0. {
+            return Err("Invalid touch sample".into());
+        }
+        let phase = match action {
+            0 => TouchPhase::Started,
+            1 => TouchPhase::Moved,
+            2 => TouchPhase::Ended,
+            3 => TouchPhase::Cancelled,
+            _ => return Err("Unknown touch phase".into()),
+        };
+        // SAFETY: replay has exclusive runtime access on this thread.
+        unsafe { &mut *rt }.touch(id, phase, x, y, seconds);
         Ok(())
     })
 }

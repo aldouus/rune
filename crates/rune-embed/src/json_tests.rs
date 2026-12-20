@@ -52,6 +52,76 @@ fn content_uses_lossless_pixels_and_bounded_spans() {
 }
 
 #[test]
+fn input_events_keep_node_identity_and_modifiers() {
+    use crate::{
+        BackData, GesturePhase, KeyData, Modifiers, PointerAction, PointerData, WindowEvent,
+    };
+    let id = NodeId(7);
+    let mods = Modifiers {
+        cmd: true,
+        shift: true,
+        ..Default::default()
+    };
+    round_trip(&NodeProps {
+        on_back: true,
+        on_lifecycle: true,
+        on_key: true,
+        modal: true,
+        on_drag: true,
+        shortcuts: Some(vec!["mod+enter".to_owned()]),
+        ..Default::default()
+    });
+    for up in [false, true] {
+        round_trip(&EmbedEvent::Key {
+            id,
+            key: Some("editor".into()),
+            up,
+            stroke: KeyData {
+                name: "Enter".into(),
+                mods,
+                repeated: true,
+                shortcut: Some("mod+shift+enter".into()),
+            },
+        });
+    }
+    round_trip(&EmbedEvent::Pointer {
+        id,
+        key: None,
+        action: PointerAction::Drag,
+        pointer: PointerData {
+            local: [4.5, 9.],
+            delta: [-5., 2.],
+            mods,
+            touch: true,
+            phase: GesturePhase::Cancel,
+            ..Default::default()
+        },
+    });
+    round_trip(&EmbedEvent::Back {
+        id,
+        key: None,
+        gesture: BackData {
+            progress: 0.5,
+            right: true,
+            ..Default::default()
+        },
+    });
+    round_trip(&EmbedEvent::Dismiss { id, key: None });
+    for event in [
+        WindowEvent::Focus(false),
+        WindowEvent::Visible(true),
+        WindowEvent::Online(true),
+        WindowEvent::OpenUrl("example://item".into()),
+    ] {
+        round_trip(&EmbedEvent::Window {
+            id,
+            key: None,
+            event,
+        });
+    }
+}
+
+#[test]
 fn scroll_and_viewport_events_round_trip() {
     round_trip(&EmbedEvent::Viewport {
         id: NodeId(0),

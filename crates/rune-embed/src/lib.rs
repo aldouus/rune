@@ -32,6 +32,7 @@ mod content;
 mod events;
 mod headless;
 mod host;
+mod input;
 #[cfg(feature = "json")]
 mod json;
 mod props;
@@ -59,6 +60,13 @@ pub use host::build_app;
 pub use host::embed_spec;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use host::mount_canvas;
+pub use input::BackData;
+pub use input::GesturePhase;
+pub use input::KeyData;
+pub use input::Modifiers;
+pub use input::PointerAction;
+pub use input::PointerData;
+pub use input::WindowEvent;
 #[cfg(feature = "json")]
 pub use json::dispatch_ndjson_line;
 #[cfg(feature = "json")]

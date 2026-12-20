@@ -177,6 +177,21 @@ A handler error ends the session. A full queue of 256 pending events ends it wit
 The mobile entry points return after setup and log later errors.
 Rune also enforces its [tree limits](../crates/rune-embed/src/types.rs), including 100,000 nodes and 128 levels.
 
+### Handle shortcuts, gestures, and window changes
+
+Set `shortcuts` to a list of chords such as `[]string{"mod+k", "mod+enter"}`.
+The root handles chords across the window. Other nodes handle chords on the focus path.
+Rune consumes each matching chord immediately. Read `Stroke.Shortcut` in `KeyDown` and `KeyUp`.
+Use `on_key` to observe other keys. Rune skips ordinary key reports while a text field has focus.
+
+- Set `on_secondary_press`, `on_long_press`, `on_pointer_move`, or `on_drag` to receive `Pointer` data.
+  Drag events include the phase, distance from the press, and velocity.
+- Set `modal` to contain focus and receive `Dismiss` when the user clicks outside the node or presses Escape.
+- Set `window_drag` on a region that moves a desktop window. Use `checked` or `selected` for accessibility state.
+- Set `on_back` on the root to handle system back gestures. Only commit navigation when `Gesture.Phase == ui.End`.
+- Set `on_lifecycle` on the root to receive `WindowFocus`, `Visibility`, `Network`, and `OpenURL` events.
+  Read the state from `Active` and the URL from `Target`.
+
 ## Build for other platforms
 
 Run these commands from the repository root. The scripts build development examples under `target/`.
@@ -263,6 +278,8 @@ err := ui.Replay(app,
 The capture contains the requested subtree at physical resolution. Pass the root ID to capture the entire view.
 The caller owns the PNG bytes. The CPU painter returns an error for unmounted nodes or unsupported content.
 `Pointer` accepts window coordinates in logical points for primary and secondary button tests.
+Use `Touch` for finger samples and `Frame` to advance the clock between samples.
+Use `PressKey`, `ReleaseKey`, and `Back` to test shortcuts and navigation.
 
 After a web build, run `node go/web/test.mjs` from the repository root with Node 24 or newer.
 This test checks the Rust export and drives the Go module with a simulated canvas host.

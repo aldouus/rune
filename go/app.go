@@ -28,6 +28,18 @@ const (
 	LayoutRect      EventType = "layout_rect"
 	ViewportChanged EventType = "viewport"
 	Scroll          EventType = "scroll"
+	KeyDown         EventType = "key_down"
+	KeyUp           EventType = "key_up"
+	PointerMove     EventType = "pointer_move"
+	Drag            EventType = "drag"
+	LongPress       EventType = "long_press"
+	SecondaryPress  EventType = "secondary_press"
+	BackGesture     EventType = "back"
+	Dismiss         EventType = "dismiss"
+	WindowFocus     EventType = "window_focus"
+	Visibility      EventType = "visibility"
+	Network         EventType = "network"
+	OpenURL         EventType = "open_url"
 	Error           EventType = "error"
 	Unmounted       EventType = "unmounted"
 )
@@ -45,6 +57,10 @@ type Event struct {
 	Scale            float32
 	Viewport         Viewport
 	Position         ScrollPosition
+	Stroke           KeyStroke
+	Pointer          PointerData
+	Gesture          BackData
+	Active           bool
 	Message          string
 	Target           string
 }

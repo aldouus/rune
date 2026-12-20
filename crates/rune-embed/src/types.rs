@@ -347,6 +347,32 @@ pub enum TreeOp {
 /// Event emitted from Rune back to the driving external runtime.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EmbedEvent {
+    Key {
+        id: NodeId,
+        key: Option<String>,
+        up: bool,
+        stroke: crate::KeyData,
+    },
+    Pointer {
+        id: NodeId,
+        key: Option<String>,
+        action: crate::PointerAction,
+        pointer: crate::PointerData,
+    },
+    Back {
+        id: NodeId,
+        key: Option<String>,
+        gesture: crate::BackData,
+    },
+    Dismiss {
+        id: NodeId,
+        key: Option<String>,
+    },
+    Window {
+        id: NodeId,
+        key: Option<String>,
+        event: crate::WindowEvent,
+    },
     Viewport {
         id: NodeId,
         key: Option<String>,

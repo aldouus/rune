@@ -1,23 +1,18 @@
 //! Synchronous, GPU-free headless driver ([`HeadlessEmbed`]) wrapping
 //! [`rune::Runtime<EmbedState>`].
 
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-
 use rune::{ClickError, Env, KeyEvent, Runtime};
 
-use crate::events::EventQueue;
-use crate::host::{EmbedState, sanitize_size};
+use crate::host::{EmbedOptions, EmbedState, build_app, sanitize_size};
 use crate::store::TreeStore;
 use crate::types::{EmbedEvent, HostCommand, Limits, NodeId, Patch, PatchError, TreeOp, TreeSpec};
-use crate::view::embed_view;
+
 /// Synchronous, GPU-free driver wrapping [`rune::Runtime<EmbedState>`].
 ///
 /// Works identically on desktop and `wasm32` for deterministic unit tests, layout queries, or
 /// external runtimes stepping Rune directly.
 pub struct HeadlessEmbed {
     rt: Runtime<EmbedState>,
-    events: Arc<EventQueue>,
 }
 
 impl HeadlessEmbed {
@@ -28,11 +23,9 @@ impl HeadlessEmbed {
 
     /// Creates a headless embedded host enforcing custom [`Limits`].
     pub fn with_limits(viewport: (f32, f32), env: Env, limits: Limits) -> Self {
-        let events = Arc::new(EventQueue::new(limits.max_events_queued));
-        let mounted = Arc::new(AtomicBool::new(true));
-        let state = EmbedState::with_shared(limits, Arc::clone(&events), mounted);
-        let rt = Runtime::new(state, embed_view, sanitize_size(viewport), env);
-        Self { rt, events }
+        let (app, _) = build_app(EmbedOptions::new().limits(limits));
+        let rt = app.headless_runtime(sanitize_size(viewport), env);
+        Self { rt }
     }
 
     /// Replaces the entire retained tree atomically.
@@ -207,22 +200,22 @@ impl HeadlessEmbed {
 
     /// Drains all buffered [`EmbedEvent`]s in FIFO order.
     pub fn drain_events(&self) -> Vec<EmbedEvent> {
-        self.events.drain()
+        self.rt.state.drain_events()
     }
 
     /// Number of dropped buffered events.
     pub fn dropped_events(&self) -> u64 {
-        self.events.dropped()
+        self.rt.state.dropped_events()
     }
 
     /// Registers a `Send` callback invoked immediately on each emitted [`EmbedEvent`].
     pub fn set_on_event(&self, cb: impl FnMut(EmbedEvent) + Send + 'static) {
-        self.events.set_callback(cb);
+        self.rt.state.set_on_event(cb);
     }
 
     /// Clears any installed event callback.
     pub fn clear_on_event(&self) {
-        self.events.clear_callback();
+        self.rt.state.clear_on_event();
     }
 
     /// Borrows the retained [`TreeStore`].

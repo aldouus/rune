@@ -1,7 +1,7 @@
 //! JSON event envelopes share the node identity for all retained elements.
 use super::{Decode, Encode, Error, Node, NodeId, Writer, def, req, take_tag};
-use crate::EmbedEvent;
 use crate::json::ObjectWriter;
+use crate::{EmbedEvent, PointerAction, WindowEvent};
 
 fn begin_event<'w>(
     w: &'w mut Writer<'_>,
@@ -21,6 +21,54 @@ fn begin_event<'w>(
 impl Encode for EmbedEvent {
     fn encode(&self, w: &mut Writer<'_>) -> Result<(), Error> {
         match self {
+            Self::Key {
+                id,
+                key,
+                up,
+                stroke,
+            } => {
+                let mut obj = begin_event(w, if *up { "key_up" } else { "key_down" }, id, key)?;
+                obj.field("stroke", stroke)?;
+                obj.end();
+            }
+            Self::Pointer {
+                id,
+                key,
+                action,
+                pointer,
+            } => {
+                let name = match action {
+                    PointerAction::Move => "pointer_move",
+                    PointerAction::Drag => "drag",
+                    PointerAction::LongPress => "long_press",
+                    PointerAction::SecondaryPress => "secondary_press",
+                };
+                let mut obj = begin_event(w, name, id, key)?;
+                obj.field("pointer", pointer)?;
+                obj.end();
+            }
+            Self::Back { id, key, gesture } => {
+                let mut obj = begin_event(w, "back", id, key)?;
+                obj.field("gesture", gesture)?;
+                obj.end();
+            }
+            Self::Dismiss { id, key } => begin_event(w, "dismiss", id, key)?.end(),
+            Self::Window { id, key, event } => {
+                let (name, active) = match event {
+                    WindowEvent::Focus(value) => ("window_focus", Some(value)),
+                    WindowEvent::Visible(value) => ("visibility", Some(value)),
+                    WindowEvent::Online(value) => ("network", Some(value)),
+                    WindowEvent::OpenUrl(_) => ("open_url", None),
+                };
+                let mut obj = begin_event(w, name, id, key)?;
+                if let Some(active) = active {
+                    obj.field("active", active)?;
+                }
+                if let WindowEvent::OpenUrl(url) = event {
+                    obj.field_str("target", url);
+                }
+                obj.end();
+            }
             Self::Viewport { id, key, viewport } => {
                 let mut obj = begin_event(w, "viewport", id, key)?;
                 obj.field("viewport", viewport)?;
@@ -97,6 +145,18 @@ impl Encode for EmbedEvent {
 impl Decode for EmbedEvent {
     fn decode(node: Node<'_>) -> Result<Self, Error> {
         const VARIANTS: &[&str] = &[
+            "key_down",
+            "key_up",
+            "pointer_move",
+            "drag",
+            "long_press",
+            "secondary_press",
+            "back",
+            "dismiss",
+            "window_focus",
+            "visibility",
+            "network",
+            "open_url",
             "viewport",
             "scroll",
             "link",
@@ -111,6 +171,48 @@ impl Decode for EmbedEvent {
             "unmounted",
         ];
         match take_tag(node, "type")? {
+            kind @ ("key_up" | "key_down") => Ok(Self::Key {
+                id: req(node, "id")?,
+                key: def(node, "key")?,
+                up: kind == "key_up",
+                stroke: req(node, "stroke")?,
+            }),
+            kind @ ("pointer_move" | "drag" | "long_press" | "secondary_press") => {
+                let action = match kind {
+                    "pointer_move" => PointerAction::Move,
+                    "drag" => PointerAction::Drag,
+                    "long_press" => PointerAction::LongPress,
+                    _ => PointerAction::SecondaryPress,
+                };
+                Ok(Self::Pointer {
+                    id: req(node, "id")?,
+                    key: def(node, "key")?,
+                    action,
+                    pointer: req(node, "pointer")?,
+                })
+            }
+            "back" => Ok(Self::Back {
+                id: req(node, "id")?,
+                key: def(node, "key")?,
+                gesture: req(node, "gesture")?,
+            }),
+            "dismiss" => Ok(Self::Dismiss {
+                id: req(node, "id")?,
+                key: def(node, "key")?,
+            }),
+            kind @ ("window_focus" | "visibility" | "network" | "open_url") => {
+                let event = match kind {
+                    "window_focus" => WindowEvent::Focus(req(node, "active")?),
+                    "visibility" => WindowEvent::Visible(req(node, "active")?),
+                    "network" => WindowEvent::Online(req(node, "active")?),
+                    _ => WindowEvent::OpenUrl(req(node, "target")?),
+                };
+                Ok(Self::Window {
+                    id: req(node, "id")?,
+                    key: def(node, "key")?,
+                    event,
+                })
+            }
             "viewport" => Ok(Self::Viewport {
                 id: req(node, "id")?,
                 key: def(node, "key")?,

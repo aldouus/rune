@@ -12,6 +12,32 @@ fn n(id: u32) -> NodeId {
 }
 
 #[test]
+fn headless_uses_the_same_root_shortcuts_as_a_window() {
+    let mut host = HeadlessEmbed::new((200., 80.), Env::default());
+    host.replace_tree(TreeSpec::new(n(1), NodeKind::Col).props(NodeProps {
+        shortcuts: Some(vec!["mod+k".into()]),
+        ..Default::default()
+    }))
+    .unwrap();
+    host.frame(0.);
+    host.key(KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    host.frame(1. / 60.);
+    let events = host.drain_events();
+    assert!(
+        matches!(events.as_slice(),
+            [EmbedEvent::Key { id: NodeId(1), stroke, .. }] if stroke.shortcut.as_deref() == Some("mod+k")
+        ),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn counter_press_and_incremental_text_patch() {
     let mut host = HeadlessEmbed::new((400.0, 300.0), Env::new(true, 1.0));
     let tree = TreeSpec::new(n(1), NodeKind::Col)

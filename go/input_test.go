@@ -1,0 +1,124 @@
+//go:build cgo && !js
+
+package rune
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestShortcutsDoNotEchoText(t *testing.T) {
+	var keys []KeyStroke
+	var up, back, edited bool
+	app := App{Initial: Patch{
+		Create(0, Col, Props{"on_key": true, "shortcuts": []string{"mod+enter", "mod+k"}, "on_back": true}),
+		Create(1, TextInput, Props{"secure": true, "w": 150, "h": 38, "on_input": true, "single_line": true}),
+		AppendChild(0, 1), SetRoot(0),
+	}, OnEvent: func(h *Host, e Event) error {
+		switch e.Type {
+		case Error:
+			return errors.New(e.Message)
+		case KeyDown:
+			keys = append(keys, e.Stroke)
+		case KeyUp:
+			up = e.Stroke.Name == "k"
+		case BackGesture:
+			back = e.Gesture.Phase == End
+		case Input:
+			edited = e.Value == "private"
+			return h.Apply(Patch{SetValue(e.ID, e.Value, e.Seq, nil)})
+		}
+		return nil
+	}}
+	primary := Modifiers{Cmd: true}
+	err := Replay(app, PressKey("k", primary), ReleaseKey("k", primary), Click(1), Settle(),
+		Type("private"), Settle(), PressKey("Enter", primary), Settle(), Back(), Settle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !edited || !back || !up || len(keys) != 2 || !keys[0].Mods.Cmd || keys[0].Shortcut != "mod+k" || keys[1].Shortcut != "mod+enter" {
+		t.Fatalf("edited=%v back=%v keyup=%v strokes=%+v", edited, back, up, keys)
+	}
+}
+
+func TestPointerEventsUseLocalCoordinates(t *testing.T) {
+	var start, finish, secondary bool
+	app := App{Initial: Patch{
+		Create(0, Col, Props{"w_full": true, "h_full": true, "pl": 20, "pt": 12}),
+		Create(1, Box, Props{"w": 160, "h": 80, "on_secondary_press": true, "on_drag": true}),
+		AppendChild(0, 1), SetRoot(0),
+	}, OnEvent: func(_ *Host, e Event) error {
+		switch e.Type {
+		case Error:
+			return errors.New(e.Message)
+		case SecondaryPress:
+			secondary = e.Pointer.Local == [2]float32{10, 8}
+		case Drag:
+			if e.Pointer.Phase == Start {
+				start = e.Pointer.Window == [2]float32{30, 20}
+			}
+			if e.Pointer.Phase == End {
+				finish = e.Pointer.Delta == [2]float32{32, 8}
+			}
+		}
+		return nil
+	}}
+	err := Replay(app, Pointer(PressSecondary, 30, 20), Pointer(ReleaseSecondary, 30, 20), Settle(),
+		Pointer(PressPointer, 30, 20), Pointer(MovePointer, 62, 28), Frame(1.0/60), Pointer(ReleasePointer, 62, 28), Settle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !start || !finish || !secondary {
+		t.Fatalf("start=%v finish=%v secondary=%v", start, finish, secondary)
+	}
+}
+
+func TestTouchHoldSuppressesPress(t *testing.T) {
+	var held, pressed bool
+	app := App{Initial: Patch{
+		Create(1, Box, Props{"w_full": true, "h_full": true, "on_long_press": true, "on_press": true}),
+		SetRoot(1),
+	}, OnEvent: func(_ *Host, e Event) error {
+		if e.Type == LongPress {
+			held = e.Pointer.Touch && e.Pointer.Local == [2]float32{18, 20}
+		}
+		if e.Type == Press {
+			pressed = true
+		}
+		return nil
+	}}
+	steps := []Step{Touch(3, Start, 18, 20, 0)}
+	for range 36 {
+		steps = append(steps, Frame(1.0/60))
+	}
+	if err := Replay(app, append(steps, Touch(3, End, 18, 20, 0.6), Settle())...); err != nil {
+		t.Fatal(err)
+	}
+	if !held || pressed {
+		t.Fatalf("held=%v pressed=%v", held, pressed)
+	}
+}
+
+func TestDismissModal(t *testing.T) {
+	var dismissed, behind bool
+	app := App{Initial: Patch{
+		Create(1, Col, Props{"w_full": true, "h_full": true}),
+		Create(2, Box, Props{"w_full": true, "h_full": true, "on_press": true}),
+		Create(3, Box, Props{"absolute": []int{60, 60}, "w": 100, "h": 100, "modal": true}),
+		SetChildren(1, 2, 3), SetRoot(1),
+	}, OnEvent: func(_ *Host, e Event) error {
+		if e.Type == Dismiss {
+			dismissed = e.ID == 3
+		}
+		if e.Type == Press {
+			behind = true
+		}
+		return nil
+	}}
+	if err := Replay(app, Pointer(PressPointer, 14, 12), Pointer(ReleasePointer, 14, 12), Settle()); err != nil {
+		t.Fatal(err)
+	}
+	if !dismissed || behind {
+		t.Fatalf("dismissed=%v behind=%v", dismissed, behind)
+	}
+}
