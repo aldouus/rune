@@ -206,6 +206,13 @@ impl EmbedState {
         self.store.node_key(id).map(str::to_owned)
     }
 
+    /// Sends an error from a host extension to the event listener.
+    pub fn report_error(&self, message: impl Into<String>) {
+        self.emit(EmbedEvent::Error {
+            message: message.into(),
+        });
+    }
+
     #[inline]
     pub(crate) fn emit(&self, event: EmbedEvent) {
         self.events.push(event);
@@ -414,9 +421,7 @@ impl EmbedHandle {
         if self.is_mounted() {
             self.app.update_if(move |state, tx| {
                 f(state, tx).unwrap_or_else(|err| {
-                    state.emit(EmbedEvent::Error {
-                        message: err.to_string(),
-                    });
+                    state.report_error(err.to_string());
                     false
                 })
             });

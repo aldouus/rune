@@ -215,6 +215,15 @@ Use `on_key` to observe other keys. Rune skips ordinary key reports while a text
 - Set `on_lifecycle` on the root to receive `WindowFocus`, `Visibility`, `Network`, and `OpenURL` events.
   Read the state from `Active` and the URL from `Target`.
 
+### Configure a native window
+
+Set `Options.MinWidth` and `MinHeight` together. Set `TitlebarHeight` to draw a custom title bar.
+Use `DisableFontSmoothing` to request unsmoothed text on platforms with a smoothing preference.
+Use `Host.SetTitle` and `Host.SetColorScheme` to update the window after launch.
+
+Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in response to user actions.
+Handle delayed clipboard and link failures as `Error` events. The JSON tree cannot issue native actions.
+
 ## Build for other platforms
 
 Run these commands from the repository root. The scripts build development examples under `target/`.

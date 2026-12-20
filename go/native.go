@@ -10,9 +10,9 @@ package rune
 #cgo linux,!android LDFLAGS: -lutil -lrt -lpthread -lm -ldl
 #cgo windows LDFLAGS: -static -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization
 #include "bridge.h"
-static inline char *startRune(const char *title, float w, float h, bool transparent, bool fit,
+static inline char *startRune(const char *title, RuneWindowOptions options,
                               uintptr_t token, RuneWindow **window, RuneHandle **host) {
-    return rune_go_new(title, w, h, transparent, fit, token, runeGoEvent, window, host);
+    return rune_go_new(title, options, token, runeGoEvent, window, host);
 }
 */
 import "C"
@@ -62,12 +62,22 @@ func (a App) prepare() (*nativeApp, error) {
 	h := newHost()
 	var window *C.RuneWindow
 	var handle *C.RuneHandle
-	err := result(C.startRune(title, C.float(o.Width), C.float(o.Height),
-		C.bool(o.Transparent), C.bool(o.FitContentHeight), C.uintptr_t(cgo.NewHandle(h)), &window, &handle))
+	options := C.RuneWindowOptions{
+		width: C.float(o.Width), height: C.float(o.Height),
+		min_width: C.float(o.MinWidth), min_height: C.float(o.MinHeight),
+		titlebar: C.float(o.TitlebarHeight), transparent: C.bool(o.Transparent),
+		fit: C.bool(o.FitContentHeight), disable_font_smoothing: C.bool(o.DisableFontSmoothing),
+	}
+	err := result(C.startRune(title, options, C.uintptr_t(cgo.NewHandle(h)), &window, &handle))
 	if err != nil {
 		return nil, err
 	}
 	n := &nativeApp{window, handle, h}
+	h.native = func(command uint8, value string) error {
+		arg := C.CString(value)
+		defer C.free(unsafe.Pointer(arg))
+		return result(C.rune_go_window(handle, C.uint8_t(command), arg))
+	}
 	h.dispatch = func(data []byte) error {
 		// Rust decodes the command before returning. No Go pointers escape.
 		return result(C.rune_go_dispatch(handle, (*C.uchar)(unsafe.SliceData(data)), C.size_t(len(data))))

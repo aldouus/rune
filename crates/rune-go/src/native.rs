@@ -6,6 +6,7 @@
 #![allow(unsafe_code)]
 
 mod replay;
+mod window;
 
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -62,10 +63,7 @@ impl Drop for Sink {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rune_go_new(
     title: *const c_char,
-    width: f32,
-    height: f32,
-    transparent: bool,
-    fit: bool,
+    opts: window::Options,
     token: usize,
     send: extern "C" fn(usize, *const u8, usize),
     window: *mut *mut Window,
@@ -78,10 +76,11 @@ unsafe extern "C" fn rune_go_new(
             .to_str()
             .map_err(|e| e.to_string())?;
         let options = EmbedOptions::new()
-            .size(width, height)
-            .transparent(transparent)
-            .fit_content_height(fit);
+            .size(opts.width, opts.height)
+            .transparent(opts.transparent)
+            .fit_content_height(opts.fit);
         let (app, host) = build_app(options);
+        let app = opts.apply(app)?;
         if !title.is_empty() {
             let title = title.to_owned();
             host.app_handle().update_if(move |_, tx| {

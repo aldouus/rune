@@ -13,6 +13,11 @@ type Options struct {
 	Transparent      bool    `json:"transparent,omitempty"`
 	FitContentHeight bool    `json:"fit_content_height,omitempty"`
 	CanvasID         string  `json:"-"`
+	// Native window sizes use logical points. A zero title bar height
+	// keeps platform decorations. Set both minimum dimensions together.
+	MinWidth, MinHeight  float32 `json:"-"`
+	TitlebarHeight       float32 `json:"-"`
+	DisableFontSmoothing bool    `json:"-"`
 }
 
 type EventType string
@@ -86,6 +91,7 @@ type Host struct{ *session }
 type session struct {
 	mu       sync.Mutex
 	dispatch func([]byte) error
+	native   func(uint8, string) error
 	events   chan []byte
 	overflow chan struct{}
 	done     chan struct{}
@@ -163,6 +169,7 @@ func (h *Host) Close() error {
 func (h *Host) stopLocked() {
 	if h.dispatch != nil {
 		h.dispatch = nil
+		h.native = nil
 		close(h.done)
 	}
 }

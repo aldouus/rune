@@ -10,8 +10,13 @@ typedef struct RuneRuntime RuneRuntime;
 
 // A null event releases the token. The receiver copies the bytes before returning.
 extern void runeGoEvent(uintptr_t, unsigned char *, size_t);
-char *rune_go_new(const char *, float, float, bool, bool, uintptr_t,
+typedef struct {
+    float width, height, min_width, min_height, titlebar;
+    bool transparent, fit, disable_font_smoothing;
+} RuneWindowOptions;
+char *rune_go_new(const char *, RuneWindowOptions, uintptr_t,
                   void (*)(uintptr_t, unsigned char *, size_t), RuneWindow **, RuneHandle **);
+char *rune_go_window(const RuneHandle *, uint8_t, const char *);
 char *rune_go_dispatch(const RuneHandle *, const unsigned char *, size_t);
 void rune_go_free_error(char *);
 void rune_go_release(RuneHandle *);
