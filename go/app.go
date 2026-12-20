@@ -92,6 +92,7 @@ type session struct {
 	mu       sync.Mutex
 	dispatch func([]byte) error
 	native   func(uint8, string) error
+	presence func(string, bool, chan error)
 	events   chan []byte
 	overflow chan struct{}
 	done     chan struct{}
@@ -170,6 +171,7 @@ func (h *Host) stopLocked() {
 	if h.dispatch != nil {
 		h.dispatch = nil
 		h.native = nil
+		h.presence = nil
 		close(h.done)
 	}
 }

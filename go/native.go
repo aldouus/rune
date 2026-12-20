@@ -73,6 +73,9 @@ func (a App) prepare() (*nativeApp, error) {
 		return nil, err
 	}
 	n := &nativeApp{window, handle, h}
+	h.presence = func(reason string, fallback bool, done chan error) {
+		startPresence(handle, reason, fallback, done)
+	}
 	h.native = func(command uint8, value string) error {
 		arg := C.CString(value)
 		defer C.free(unsafe.Pointer(arg))

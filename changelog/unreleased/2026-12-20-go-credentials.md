@@ -1,0 +1,1 @@
+- Native Go apps can store secrets by service and account, request user presence and test both results in a headless replay.

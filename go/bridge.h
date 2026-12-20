@@ -17,6 +17,14 @@ typedef struct {
 char *rune_go_new(const char *, RuneWindowOptions, uintptr_t,
                   void (*)(uintptr_t, unsigned char *, size_t), RuneWindow **, RuneHandle **);
 char *rune_go_window(const RuneHandle *, uint8_t, const char *);
+bool rune_go_persistent_credentials(void);
+char *rune_go_read_secret(const char *, const char *, uintptr_t,
+                          void (*)(uintptr_t, unsigned char *, size_t));
+char *rune_go_write_secret(const char *, const char *, const unsigned char *, size_t);
+char *rune_go_delete_secret(const char *, const char *);
+void rune_go_presence(const RuneHandle *, const char *, bool, uintptr_t,
+                      void (*)(uintptr_t, uint8_t));
+char *rune_go_resolve_presence(RuneRuntime *, bool);
 char *rune_go_dispatch(const RuneHandle *, const unsigned char *, size_t);
 void rune_go_free_error(char *);
 void rune_go_release(RuneHandle *);

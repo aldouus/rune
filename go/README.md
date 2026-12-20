@@ -224,6 +224,18 @@ Use `Host.SetTitle` and `Host.SetColorScheme` to update the window after launch.
 Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in response to user actions.
 Handle delayed clipboard and link failures as `Error` events. The JSON tree cannot issue native actions.
 
+### Store credentials and verify the user
+
+Use `ui.CredentialStore{Service: "org.example.notes"}` on a worker goroutine.
+Call `Write(account, secret)`, `Read(account)`, and `Delete(account)` with the same account name.
+An absent account returns a nil slice and no error. Clear the returned bytes after use.
+Headless runs and `RUNE_CREDENTIALS=memory` use process memory. Check `Persistent()` before saving data that must survive a restart.
+
+`host.RequestPresence(reason, allowDeviceCredential)` returns a channel that receives one error.
+Wait for the result on a worker goroutine. Continue the protected action only when the result is nil.
+Rune presents a system prompt on Android. Hosts without a presenter report `ErrPresenceUnavailable`.
+Call `ResolvePresence(true)` or `ResolvePresence(false)` between two frames to test the result in `Replay`.
+
 ## Build for other platforms
 
 Run these commands from the repository root. The scripts build development examples under `target/`.
