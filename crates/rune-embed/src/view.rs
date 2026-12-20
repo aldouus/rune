@@ -71,7 +71,9 @@ fn build_node(store: &TreeStore, id: NodeId, depth: usize) -> El {
         return el().key(id.element_key());
     };
     if node.input_descendants == 0 {
-        rune::memo::memo_with_hash(id.memo_key(), node.subtree_version, || {
+        // A named memo installs its key on the root. Keep the same identity when
+        // adding a text input switches this subtree to the uncached path.
+        rune::memo::memo_with_hash(id.element_key(), node.subtree_version, || {
             build_node_inner(store, id, node, depth)
         })
     } else {

@@ -21,6 +21,7 @@ members = [
     "crates/rune-exr",
     "crates/rune-font",
     "crates/rune-fs-watch",
+    "crates/rune-go",
     "crates/rune-gpu",
     "crates/rune-host",
     "crates/rune-http",

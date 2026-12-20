@@ -266,6 +266,9 @@ pub fn embed_spec(options: &EmbedOptions) -> AppSpec<EmbedState> {
 /// `app.run()` / `app.try_run()` on the main thread. On web, prefer [`mount_canvas`] to mount an
 /// independent multi-canvas island sharing the page's event loop and WebGPU device.
 pub fn build_app(options: EmbedOptions) -> (App<EmbedState>, EmbedHandle) {
+    // Static archives can lose the native constructor to dead stripping. Wasm
+    // also needs explicit registration before the first App creates its runtime.
+    rune::ensure_el_hooks();
     let spec = embed_spec(&options);
     let events = Arc::new(EventQueue::new(options.limits.max_events_queued));
     let mounted = Arc::new(AtomicBool::new(true));
@@ -302,7 +305,16 @@ pub fn mount_canvas(
     canvas_id: impl Into<String>,
     options: EmbedOptions,
 ) -> Result<EmbedHandle, String> {
-    let (app, mut handle) = build_app(options);
+    let (app, handle) = build_app(options);
+    mount_canvas_app(canvas_id, app, handle)
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn mount_canvas_app(
+    canvas_id: impl Into<String>,
+    app: App<EmbedState>,
+    mut handle: EmbedHandle,
+) -> Result<EmbedHandle, String> {
     let (_app_handle, island) = rune::web::mount_island(canvas_id, app)?;
     handle.island = Some(island);
     Ok(handle)

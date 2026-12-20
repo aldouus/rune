@@ -49,8 +49,15 @@ fn counter_press_and_incremental_text_patch() {
     host.replace_tree(tree).unwrap();
     host.frame(0.0);
 
+    // try_click deliberately settles all motion with a forced commit. Exercise
+    // the normal pointer path to measure commits from the event itself.
+    let [x, y, w, h] = host.node_rect(n(3)).unwrap();
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
     let commits_before_click = host.runtime().stats.commits;
-    host.click_node(n(3));
+    host.pointer_move(x, y);
+    host.pointer_down(x, y);
+    host.pointer_up(x, y);
+    host.frame(1.0 / 60.0);
     let events = host.drain_events();
     assert_eq!(
         events,

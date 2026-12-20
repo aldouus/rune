@@ -1,0 +1,19 @@
+[package]
+name = "rune-go"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+rune = { workspace = true, default-features = true }
+rune-embed = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rune-embed = { workspace = true, features = ["wasm"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,4 @@
+module CRuneView {
+    header "RuneView.h"
+    export *
+}

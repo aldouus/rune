@@ -4,6 +4,8 @@ A native GPU-rendered Rust UI framework for macOS, Windows, Linux, iOS, Android 
 
 Every app can run headless, so an agent can render to PNG, dump the element tree and drive it with scripted input.
 
+You can also [write a Rune app in Go](go/README.md). Go owns the app and sends incremental view updates to the Rust engine.
+
 <p align="center">
   <a href="demo/rune.mp4">
     <img src="demo/rune-poster.png" alt="Rune in motion: real apps, rune-kit components and GPU effects" width="100%">

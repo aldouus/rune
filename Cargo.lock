@@ -1661,6 +1661,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-go"
+version = "0.0.1"
+dependencies = [
+ "rune",
+ "rune-embed",
+]
+
+[[package]]
 name = "rune-gpu"
 version = "0.0.1"
 dependencies = [

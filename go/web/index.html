@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rune · Go</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; background: #f4f5fa; }
+  canvas { display: block; width: 100vw; height: 100dvh; outline: none; }
+</style>
+<canvas id="rune" tabindex="0"></canvas>
+<script src="./wasm_exec.js"></script>
+<script type="module">
+  import init, { JsEmbedHost } from "./rune_go.js";
+  import { install } from "./bridge.mjs";
+  await init();
+  install(JsEmbedHost);
+  const go = new Go();
+  const { instance } = await WebAssembly.instantiateStreaming(fetch("./app.wasm"), go.importObject);
+  await go.run(instance);
+</script>
+</html>

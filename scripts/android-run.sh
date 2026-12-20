@@ -2,6 +2,7 @@
 # Build (and optionally install + launch) an Android APK for a Rune example without Gradle.
 # Usage: scripts/android-run.sh [options] [example-dir]
 #   --build-only                 Build and sign the APK without installing or launching
+#   --native-lib PATH            Package a prebuilt libNAME.so instead of invoking Cargo
 #   --release                    Build native libraries with Cargo release profile
 #   --abi arm64-v8a|armeabi-v7a|x86_64|x86  Target Android ABI (default: x86_64)
 #   --compress-native-libs       Deflate lib/<abi>/*.so and classes*.dex (-9) and set
@@ -28,10 +29,12 @@ STRIP_SET=0
 KEEP_DEBUG_SYMBOLS=0
 USER_PROGUARD_RULES=()
 EXAMPLE_DIR="examples/android-hello"
+NATIVE_LIB=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --build-only) BUILD_ONLY=1 ;;
+    --native-lib) NATIVE_LIB="${2:?missing path for --native-lib}"; shift ;;
     --release) PROFILE="release"; CARGO_PROFILE_ARGS=(--release) ;;
     --abi)
       if [ "$#" -lt 2 ]; then
@@ -72,7 +75,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --proguard-rules=*) USER_PROGUARD_RULES+=("${1#--proguard-rules=}") ;;
     --help|-h)
-      sed -n '2,16p' "$0"
+      sed -n '2,17p' "$0"
       exit 0
       ;;
     -*)
@@ -292,27 +295,37 @@ export "CC_${TARGET_ENV}=$CC_PATH"
 export "AR_${TARGET_ENV}=$AR_PATH"
 export "CARGO_TARGET_${TARGET_UPPER}_LINKER=$CC_PATH"
 
-PKG="$(awk -F'"' '/^name[[:space:]]*=/{print $2; exit}' "$ROOT/$EXAMPLE_DIR/Cargo.toml")"
-LIB_STEM="${PKG//-/_}"
-
-if [ -n "${CARGO_TARGET_DIR+x}" ] && [ -z "$CARGO_TARGET_DIR" ]; then
-  unset CARGO_TARGET_DIR
-fi
-
-echo "Building $PKG ($TARGET, $PROFILE)..."
-if [ "$PROFILE" = "release" ] && [ "$STRIP_MODE" = "none" ]; then
-  CARGO_PROFILE_RELEASE_STRIP=none cargo build --manifest-path "$ROOT/Cargo.toml" --target "$TARGET" -p "$PKG" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+if [ -n "$NATIVE_LIB" ]; then
+  if [[ ! "${NATIVE_LIB##*/}" =~ ^lib([a-zA-Z0-9_]+)\.so$ ]]; then
+    echo "The native library must use the name libNAME.so." >&2
+    exit 2
+  fi
+  LIB_STEM="${BASH_REMATCH[1]}"
+  PKG="$LIB_STEM"
+  SO_PATH="$NATIVE_LIB"
 else
-  cargo build --manifest-path "$ROOT/Cargo.toml" --target "$TARGET" -p "$PKG" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-fi
+  PKG="$(awk -F'"' '/^name[[:space:]]*=/{print $2; exit}' "$ROOT/$EXAMPLE_DIR/Cargo.toml")"
+  LIB_STEM="${PKG//-/_}"
 
-# Cargo resolves a relative CARGO_TARGET_DIR against the invocation cwd, not --manifest-path.
-TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
-case "$TARGET_DIR" in
-  /*) ;;
-  *) TARGET_DIR="${PWD%/}/$TARGET_DIR" ;;
-esac
-SO_PATH="$TARGET_DIR/$TARGET/$PROFILE/lib${LIB_STEM}.so"
+  if [ -n "${CARGO_TARGET_DIR+x}" ] && [ -z "$CARGO_TARGET_DIR" ]; then
+    unset CARGO_TARGET_DIR
+  fi
+
+  echo "Building $PKG ($TARGET, $PROFILE)..."
+  if [ "$PROFILE" = "release" ] && [ "$STRIP_MODE" = "none" ]; then
+    CARGO_PROFILE_RELEASE_STRIP=none cargo build --manifest-path "$ROOT/Cargo.toml" --target "$TARGET" -p "$PKG" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+  else
+    cargo build --manifest-path "$ROOT/Cargo.toml" --target "$TARGET" -p "$PKG" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+  fi
+
+  # Cargo resolves a relative CARGO_TARGET_DIR against the invocation cwd, not --manifest-path.
+  TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+  case "$TARGET_DIR" in
+    /*) ;;
+    *) TARGET_DIR="${PWD%/}/$TARGET_DIR" ;;
+  esac
+  SO_PATH="$TARGET_DIR/$TARGET/$PROFILE/lib${LIB_STEM}.so"
+fi
 if [ ! -f "$SO_PATH" ]; then
   echo "expected shared library not found: $SO_PATH" >&2
   exit 1
@@ -475,7 +488,14 @@ fi
 "$BUILD_TOOLS/zipalign" -c -P 16 4 "$OUT/aligned.apk"
 
 KEYSTORE="$OUT/debug.keystore"
-keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Rune Debug,O=Rune,C=US" >/dev/null 2>&1
+if [ -n "$NATIVE_LIB" ]; then
+  # Reuse the debug key outside the cleaned staging directory so an APK
+  # update preserves the app's data across builds and ABIs.
+  KEYSTORE="$OUT/../debug.keystore"
+fi
+if [ ! -f "$KEYSTORE" ]; then
+  keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Rune Debug,O=Rune,C=US" >/dev/null 2>&1
+fi
 
 APK="$OUT/${PKG}-${ABI}.apk"
 "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android --out "$APK" "$OUT/aligned.apk"

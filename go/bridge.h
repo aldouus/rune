@@ -1,0 +1,27 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+typedef struct RuneWindow RuneWindow;
+typedef struct RuneHandle RuneHandle;
+typedef struct RuneRuntime RuneRuntime;
+
+// A null event releases the token. The receiver copies the bytes before returning.
+extern void runeGoEvent(uintptr_t, unsigned char *, size_t);
+char *rune_go_new(const char *, float, float, bool, bool, uintptr_t,
+                  void (*)(uintptr_t, unsigned char *, size_t), RuneWindow **, RuneHandle **);
+char *rune_go_dispatch(const RuneHandle *, const unsigned char *, size_t);
+void rune_go_free_error(char *);
+void rune_go_release(RuneHandle *);
+void rune_go_cancel(RuneWindow *);
+char *rune_go_run(RuneWindow *);
+char *rune_go_view(RuneWindow *, void **);
+int32_t rune_go_load(void *, void (*)(void));
+
+char *rune_go_headless(RuneWindow *, float, float, RuneRuntime **);
+char *rune_go_frame(RuneRuntime *, double);
+char *rune_go_click(RuneRuntime *, uint32_t);
+char *rune_go_key(RuneRuntime *, const char *);
+void rune_go_end(RuneRuntime *);

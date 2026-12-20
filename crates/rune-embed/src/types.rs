@@ -21,12 +21,6 @@ impl NodeId {
     pub fn element_key(self) -> String {
         format!("embed:{}", self.0)
     }
-
-    /// Returns the unique memo cache key string for this node (`"embed:m:<id>"`).
-    #[inline]
-    pub(crate) fn memo_key(self) -> String {
-        format!("embed:m:{}", self.0)
-    }
 }
 
 impl fmt::Display for NodeId {

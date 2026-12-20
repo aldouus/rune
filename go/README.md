@@ -1,0 +1,211 @@
+# Write a Rune app in Go
+
+The [counter](example/app.go) uses one Go view on desktop, iOS, Android, and the web.
+Go owns the state, navigation, and business logic.
+Rust keeps the retained tree, window, layout, text, drawing, motion, accessibility, clipboard, and input methods.
+
+## Run the desktop example
+
+Use Go 1.23 or newer, cgo, Rust, and a C compiler for the same platform.
+See the [Rune build requirements](../README.md#add-it) for platform dependencies.
+Start in the repository root. On macOS or Linux, run these commands.
+
+```sh
+cargo build -p rune-go
+cd go
+go run ./example
+```
+
+Select **Add one**. Type a name. Press Enter to change the greeting.
+
+On x86-64 Windows, use the GNU Rust target with a matching MinGW compiler.
+Run these commands in a MinGW shell with `cygpath`.
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+go/windows.sh
+target/go-win/counter.exe
+```
+
+For your own Windows executable, include `-Wl,--stack,16777216` in `CGO_LDFLAGS`.
+The unoptimized DirectX 12 startup path can exceed MinGW's default 1 MiB stack.
+See [the Windows build script](windows.sh) for the complete flags.
+
+The default cgo search path is `target/debug` in this checkout.
+Use `-tags rune_custom` with `CGO_LDFLAGS="-L<directory>"` for a separate target directory or a release build.
+After a Rust change, rebuild the archive and use `go run -a` or `go build -a` once.
+Go cannot detect changes inside an external archive.
+
+## Create an app
+
+Use a local module replacement for this checkout. Run these commands in a separate Go module.
+
+```sh
+go mod edit -require=github.com/anomalyco/rune/go@v0.0.0
+go mod edit -replace=github.com/anomalyco/rune/go=../rune/go
+```
+
+Adjust the relative path to your checkout. Build the Rust archive there first.
+
+```go
+package main
+
+import (
+    "errors"
+    "fmt"
+    "log"
+    "runtime"
+
+    ui "github.com/anomalyco/rune/go"
+)
+
+func init() { runtime.LockOSThread() }
+
+func main() {
+    taps := 0
+    err := ui.Run(ui.App{
+        Options: ui.Options{Title: "Counter", Width: 320, Height: 200},
+        Initial: ui.Patch{
+            ui.Create(1, ui.Box, ui.Props{
+                "on_press": true, "role": "button", "label": "Add one",
+                "align_items": "center", "justify": "center",
+            }),
+            ui.Create(2, ui.Text, ui.Props{"text": "Tap here"}),
+            ui.AppendChild(1, 2), ui.SetRoot(1),
+        },
+        OnEvent: func(h *ui.Host, e ui.Event) error {
+            switch e.Type {
+            case ui.Press:
+                taps++
+                return h.Apply(ui.Patch{ui.SetText(2, fmt.Sprint(taps))})
+            case ui.Error:
+                return errors.New(e.Message)
+            }
+            return nil
+        },
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+}
+```
+
+Call `Run` from the main goroutine on desktop.
+Keep the main goroutine on the initial OS thread from `init`.
+Rune owns the platform loop until the window closes.
+
+### Update the view
+
+Use stable numeric IDs. Send one patch for each state change.
+Rune validates the operations together. A failed patch leaves the last valid tree intact.
+Rune reuses unchanged subtrees without live text inputs and samples motion between commits.
+
+| Task | Go operations |
+| --- | --- |
+| Build the tree | `Create`, `SetRoot`, `ClearRoot`, `SetKey`, `ClearKey` |
+| Change content | `SetText`, `SetValue`, `SetProps`, `PatchProps` |
+| Order children | `SetChildren`, `InsertChild`, `AppendChild`, `RemoveChild`, `MoveChild` |
+| Remove nodes | `Remove`, `Clear` |
+| Request layout or input | `WantRects`, `Focus`, `Blur`, `ScrollTo`, `ScrollIntoView` |
+
+Use `Box`, `Col`, or `Row` as containers. Use `Text`, `TextInput`, or `Spacer` as leaves.
+`Host.ReplaceTree` accepts a nested `Tree` for a whole screen. Reuse input IDs to preserve editing state.
+The binding covers the [rune-embed surface](../crates/rune-embed/src/lib.rs). Rust-only widgets need a corresponding embed operation or property.
+
+`Props` uses [Rune property names](../crates/rune-embed/src/props.rs) and JSON values.
+For example, `PatchProps(1, Props{"w": nil, "h_full": true})` clears the width and requests full height.
+Omit a property to keep it. Use `false` to reset a boolean.
+`SetProps` replaces all properties.
+
+### Receive events
+
+- Enable the relevant properties, such as `on_press`, `on_input`, `on_submit`, `on_focus`, or `on_hover`.
+- For each controlled input, send `SetValue(e.ID, e.Value, e.Seq, nil)`. Rune ignores older acknowledgements.
+- Pass a selection only to move it. Anchor and focus use UTF-8 byte offsets.
+- Use `WantRects` or `want_rect` for layout reports. The rectangle contains x, y, width, and height in logical points.
+- Handle `Error` in `OnEvent` for delayed validation failures. Encoding and transport failures return directly.
+
+Rune calls `OnReady` after the initial frame. Start slow work in a goroutine there.
+Go serializes `OnReady` and `OnEvent` outside the Rust callbacks.
+Workers can call `Apply` or `ReplaceTree` and use `Done()` to detect shutdown.
+Synchronize any state that workers share with handlers.
+
+`Close` requests unmount. Later updates return `ErrClosed`.
+A handler error ends the session. A full queue of 256 pending events ends it with `ErrOverflow`.
+The mobile entry points return after setup and log later errors.
+Rune also enforces its [tree limits](../crates/rune-embed/src/types.rs), including 100,000 nodes and 128 levels.
+
+## Build for other platforms
+
+Run these commands from the repository root. The scripts build development examples under `target/`.
+Set `RUNE_GO_PROFILE=release` to optimize the Rust engine. This leaves mobile signing in development mode.
+
+### Web
+
+Install TinyGo, Binaryen (`wasm-opt`), and the wasm-bindgen CLI version in `Cargo.lock`.
+Use a WebGPU browser on localhost or HTTPS.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.129 --locked
+go/web.sh
+npx http-server target/go-web/site -a 127.0.0.1 -p 8080 -c-1
+```
+
+Open [the local example](http://127.0.0.1:8080).
+The browser loads the Go and Rust WebAssembly modules locally.
+The [JavaScript bridge](web/bridge.mjs) passes JSON strings directly to `JsEmbedHost` and preserves 64-bit input sequences.
+No app server processes patches. Use `go/web.sh go` to select the standard Go compiler.
+Deploy the entire output directory together, including the fonts and licenses.
+Use the matching `wasm_exec.js` for each compiler.
+
+### iOS
+
+Use Xcode on Apple Silicon. Start an arm64 simulator before installation.
+
+```sh
+rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+go/ios.sh
+xcrun simctl install booted target/go-ios/aarch64-apple-ios-sim/Counter.app
+xcrun simctl launch booted dev.rune.gocounter
+```
+
+The [Swift host](example/ios/Counter.swift) uses `RuneHostView` to manage the view that Go creates with `NewView`.
+The host owns the view and destroys it on the UIKit main thread.
+`go/ios.sh device` builds an unsigned arm64 app. Device installation requires your provisioning profile and signing identity.
+
+### Android
+
+Install the Android SDK, NDK, JDK, Kotlin compiler, and platform tools.
+Set `ANDROID_HOME` to the SDK directory. Connect an arm64 device or emulator with API 26 or newer.
+
+```sh
+rustup target add aarch64-linux-android
+go/android.sh
+adb install -r target/android/rune_counter/arm64-v8a/rune_counter-arm64-v8a.apk
+adb shell am start -n dev.rune.gocounter/dev.rune.RuneActivity
+```
+
+The [Go entry point](example/main_android.go) registers Rune's JNI methods from `JNI_OnLoad`.
+RuneActivity creates the Android surface and manages its lifecycle.
+The packaging script uses a local debug key. Use your own application ID and signing key for distribution.
+
+## Test the app
+
+Run the native commands after building the desktop archive on macOS or Linux.
+On Windows, use `go/windows.sh smoke` and run `target/go-win/smoke.exe`.
+
+```sh
+cd go
+go test -race ./...
+go vet ./...
+go run ./smoke
+```
+
+`Replay` uses Rune's real retained tree and layout without opening a window or using a GPU.
+It draws the initial frame automatically. Use `Click`, `Type`, `Enter`, and `Frame` to drive the app.
+[The counter test](example/app_test.go) shows the sequence. The smoke test opens a window and closes it after two layout reports.
+
+After a web build, run `node go/web/test.mjs` from the repository root with Node 24 or newer.
+This test checks the Rust export and drives the Go module with a simulated canvas host.
+Use a browser to verify actual drawing and input.

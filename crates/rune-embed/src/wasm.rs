@@ -4,7 +4,7 @@
 
 use wasm_bindgen::prelude::*;
 
-use crate::host::{EmbedHandle, EmbedOptions, mount_canvas};
+use crate::host::{EmbedHandle, EmbedOptions, build_app, mount_canvas_app};
 use crate::json::{
     encode_event_json, encode_events_json, parse_command_json, parse_mount_options,
     parse_node_ids, parse_patch_json, parse_tree_json,
@@ -30,6 +30,17 @@ impl JsEmbedHost {
         options_json: Option<String>,
         on_event: Option<js_sys::Function>,
     ) -> Result<JsEmbedHost, JsValue> {
+        Self::mount_with_ready(canvas_id, options_json, on_event, None)
+    }
+
+    /// Mounts as in [`Self::mount`], with an optional first-frame callback.
+    /// This allows a client to defer background work until Rune is ready.
+    pub fn mount_with_ready(
+        canvas_id: &str,
+        options_json: Option<String>,
+        on_event: Option<js_sys::Function>,
+        on_ready: Option<js_sys::Function>,
+    ) -> Result<JsEmbedHost, JsValue> {
         let mut opts = EmbedOptions::new();
         if let Some(raw) = options_json
             && !raw.trim().is_empty()
@@ -44,7 +55,11 @@ impl JsEmbedHost {
                 .fit_content_height(parsed.fit_content_height);
         }
 
-        let handle = mount_canvas(canvas_id, opts).map_err(|e| JsValue::from_str(&e))?;
+        let (mut app, handle) = build_app(opts);
+        if let Some(cb) = on_ready {
+            app = app.on_ready(move |_| drop(cb.call0(&JsValue::NULL)));
+        }
+        let handle = mount_canvas_app(canvas_id, app, handle).map_err(|e| JsValue::from_str(&e))?;
         if let Some(cb) = on_event {
             handle.set_local_on_event(move |ev| {
                 if let Ok(json) = encode_event_json(&ev) {
