@@ -1,0 +1,1 @@
+- Embed property patches now save only the edited nodes and ancestor revisions for rollback. Updating two labels in a long list no longer copies every row.

@@ -158,6 +158,103 @@ fn recursive_remove_drops_entire_subtree_and_inputs() {
 }
 
 #[test]
+fn value_batch_rolls_back_shared_ancestors_and_input_state() {
+    let mut store = TreeStore::default();
+    let group = TreeSpec::new(n(2), NodeKind::Col)
+        .child(
+            TreeSpec::new(n(3), NodeKind::Text)
+                .key("title")
+                .props(text_props("orig")),
+        )
+        .child(TreeSpec::new(n(4), NodeKind::TextInput).props(input_props("draft")));
+    store
+        .replace_tree(TreeSpec::new(n(1), NodeKind::Col).child(group))
+        .unwrap();
+    store.set_want_rects([n(2)]).unwrap();
+    store.apply_op(&TreeOp::Blur).unwrap();
+    let versions = |s: &TreeStore| [1, 2, 3, 4].map(|id| s.subtree_version(n(id)));
+    let before = versions(&store);
+    let props = store.props_of(n(4)).cloned();
+    let err = store
+        .apply_ops(&[
+            TreeOp::Animate,
+            TreeOp::SetText {
+                id: n(3),
+                text: "edited".into(),
+            },
+            TreeOp::SetKey {
+                id: n(3),
+                key: None,
+            },
+            TreeOp::SetValue {
+                id: n(4),
+                value: "edited".into(),
+                ack_seq: None,
+                selection: Some([1, 2]),
+            },
+            TreeOp::SetProps {
+                id: n(2),
+                props: NodeProps {
+                    gap: Some(12.),
+                    ..Default::default()
+                },
+            },
+            TreeOp::SetText {
+                id: n(2),
+                text: "wrong kind".into(),
+            },
+        ])
+        .unwrap_err();
+    assert!(matches!(err, PatchError::AtOp { index: 5, .. }));
+    assert_eq!(versions(&store), before);
+    assert!(store.wants_rect(n(2)));
+    assert_eq!(store.props_of(n(2)).unwrap().gap, None);
+    assert_eq!(store.node_key(n(3)), Some("title"));
+    assert_eq!(store.props_of(n(3)).unwrap().text.as_deref(), Some("orig"));
+    assert_eq!(store.props_of(n(4)), props.as_ref());
+    assert_eq!(store.input_value(n(4)), Some("draft"));
+    assert_eq!(store.drain_tx_cmds(), vec![crate::store::TxCmd::Blur]);
+}
+
+#[test]
+#[ignore = "manual timing run"]
+fn measure_two_changes_in_long_list() {
+    use rune_core::time::now;
+    let mut store = TreeStore::default();
+    let rows = (1..=5000).map(|id| {
+        TreeSpec::new(n(id), NodeKind::Text).props(text_props("A list item with a title"))
+    });
+    store
+        .replace_tree(TreeSpec::new(n(0), NodeKind::Col).children(rows))
+        .unwrap();
+    let patches = ["modified", "original"].map(|title| {
+        [
+            TreeOp::Animate,
+            TreeOp::SetText {
+                id: n(137),
+                text: title.into(),
+            },
+            TreeOp::SetText {
+                id: n(3894),
+                text: title.into(),
+            },
+        ]
+    });
+    let mut samples = [0_u128; 501];
+    for (i, sample) in samples.iter_mut().enumerate() {
+        let start = now();
+        assert!(store.apply_ops(&patches[i % 2]).unwrap());
+        *sample = start.elapsed().as_nanos();
+        store.drain_tx_cmds();
+    }
+    samples.sort_unstable();
+    eprintln!(
+        "5000 rows, 501 patches: p50={} ns, p95={} ns",
+        samples[250], samples[475]
+    );
+}
+
+#[test]
 fn subtree_version_bumps_only_changed_node_and_ancestors() {
     let mut store = TreeStore::default();
     let tree = TreeSpec::new(n(1), NodeKind::Col)

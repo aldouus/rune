@@ -6,6 +6,7 @@ use rune_core::fx::{FxHashMap, FxHashSet};
 
 mod apply;
 mod ops;
+mod rollback;
 mod spec;
 
 use crate::props::NodeProps;
@@ -337,21 +338,25 @@ impl TreeStore {
                 source: Box::new(source),
             });
         }
-        let prev_root = self.root;
-        let prev_nodes = self.nodes.clone();
-        let prev_inputs = self.inputs.clone();
-        let prev_want_rects = self.want_rects.clone();
-        let prev_tx_len = self.pending_tx.len();
+        enum Backup {
+            Values(rollback::Values),
+            Forest(TreeStore),
+        }
+        let backup = rollback::Values::capture(self, ops)
+            .map(Backup::Values)
+            .unwrap_or_else(|| Backup::Forest(self.clone()));
         let mut changed = false;
         for (index, op) in ops.iter().enumerate() {
             match self.apply_op(op) {
                 Ok(op_changed) => changed |= op_changed,
                 Err(source) => {
-                    self.root = prev_root;
-                    self.nodes = prev_nodes;
-                    self.inputs = prev_inputs;
-                    self.want_rects = prev_want_rects;
-                    self.pending_tx.truncate(prev_tx_len);
+                    match backup {
+                        Backup::Values(values) => values.restore(self),
+                        Backup::Forest(mut before) => {
+                            before.revision = self.revision;
+                            *self = before;
+                        }
+                    }
                     return Err(PatchError::AtOp {
                         index,
                         source: Box::new(source),
