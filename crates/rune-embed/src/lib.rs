@@ -90,9 +90,11 @@ pub use types::Patch;
 pub use types::PatchError;
 pub use types::RoleKind;
 pub use types::ScrollMode;
+pub use types::ScrollPosition;
 pub use types::TextAlign;
 pub use types::TreeOp;
 pub use types::TreeSpec;
+pub use types::Viewport;
 pub use view::embed_view;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "wasm"))]
 pub use wasm::JsEmbedHost;

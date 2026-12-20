@@ -1,6 +1,7 @@
 //! `rune-json` codec implementations for [`PropChange`], [`NodeProps`], and [`PropsPatch`].
 
 use rune_json::Node;
+use crate::{ScrollPosition, Viewport};
 
 use super::{Decode, Encode, Error, Writer};
 use crate::content::{ImageFit, PixelBuffer, StrokeCap, TextSpan, VectorPath};
@@ -140,6 +141,14 @@ macro_rules! impl_props_patch_json {
     };
 }
 
+impl_default_struct_json!(Viewport, "Viewport", [
+    width:f32,height:f32,scale:f32,dark:bool,safe_area:[f32;4],keyboard:f32,
+]);
+
+impl_default_struct_json!(ScrollPosition, "ScrollPosition", [
+    offset:[f32;2], max:[f32;2], viewport:[f32;2], drawn:[f32;2],
+]);
+
 impl_default_struct_json!(TextSpan, "TextSpan", [
     text: String, color: Option<ColorSpec>, background: Option<ColorSpec>,
     weight: Option<f32>, size: Option<f32>, italic: bool, mono: bool,
@@ -267,6 +276,9 @@ impl_default_struct_json!(
         label: Option<String>,
         role: Option<RoleKind>,
         test_id: Option<String>,
+        virtual_row_height: Option<f32>,
+        on_scroll: bool,
+        on_viewport: bool,
         spans: Option<Vec<TextSpan>>,
         paths: Option<Vec<VectorPath>>,
         view_box: Option<[f32; 2]>,
@@ -352,6 +364,9 @@ impl_props_patch_json!([
     label: PropChange<String> => PropChange::is_keep,
     role: PropChange<RoleKind> => PropChange::is_keep,
     test_id: PropChange<String> => PropChange::is_keep,
+    virtual_row_height: PropChange<f32> => PropChange::is_keep,
+    on_scroll: Option<bool> => Option::is_none,
+    on_viewport: Option<bool> => Option::is_none,
     spans: PropChange<Vec<TextSpan>> => PropChange::is_keep,
     paths: PropChange<Vec<VectorPath>> => PropChange::is_keep,
     view_box: PropChange<[f32; 2]> => PropChange::is_keep,

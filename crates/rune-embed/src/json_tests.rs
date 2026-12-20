@@ -52,6 +52,25 @@ fn content_uses_lossless_pixels_and_bounded_spans() {
 }
 
 #[test]
+fn scroll_and_viewport_events_round_trip() {
+    round_trip(&EmbedEvent::Viewport {
+        id: NodeId(0),
+        key: None,
+        viewport: crate::Viewport {
+            width: 390., height: 800., scale: 2., dark: true,
+            safe_area: [20., 1., 30., 2.], keyboard: 250.,
+        },
+    });
+    round_trip(&EmbedEvent::Scroll {
+        id: NodeId(2),
+        key: Some("document".into()),
+        position: crate::ScrollPosition {
+            offset: [0., 15.], max: [0., 100.], viewport: [200., 90.], drawn: [0., 12.],
+        },
+    });
+}
+
+#[test]
 fn unit_enums_and_color_spec_round_trip() {
     assert_eq!(to_string(&NodeKind::TextInput).unwrap(), "\"text_input\"");
     round_trip(&NodeKind::TextInput);

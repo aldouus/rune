@@ -2,6 +2,7 @@
 //! multi-canvas web islands ([`mount_canvas`]), and synchronous headless stepping
 //! ([`HeadlessEmbed`]).
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -93,6 +94,7 @@ impl EmbedOptions {
 /// `rune::embed::LayerHost` via [`embed_spec`].
 pub struct EmbedState {
     store: TreeStore,
+    pub(crate) viewport: Cell<Option<(NodeId, crate::Viewport)>>,
     events: Arc<EventQueue>,
     mounted: Arc<AtomicBool>,
 }
@@ -107,6 +109,7 @@ impl EmbedState {
     /// Creates a fresh embedded state enforcing `limits`.
     pub fn new(limits: Limits) -> Self {
         Self {
+            viewport: Cell::new(None),
             store: TreeStore::new(limits),
             events: Arc::new(EventQueue::new(limits.max_events_queued)),
             mounted: Arc::new(AtomicBool::new(true)),
@@ -119,6 +122,7 @@ impl EmbedState {
         mounted: Arc<AtomicBool>,
     ) -> Self {
         Self {
+            viewport: Cell::new(None),
             store: TreeStore::new(limits),
             events,
             mounted,

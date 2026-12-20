@@ -18,16 +18,18 @@ type Options struct {
 type EventType string
 
 const (
-	Press        EventType = "press"
-	Link         EventType = "link"
-	DoublePress  EventType = "double_press"
-	Input        EventType = "input"
-	Submit       EventType = "submit"
-	FocusChanged EventType = "focus"
-	Hover        EventType = "hover"
-	LayoutRect   EventType = "layout_rect"
-	Error        EventType = "error"
-	Unmounted    EventType = "unmounted"
+	Press           EventType = "press"
+	Link            EventType = "link"
+	DoublePress     EventType = "double_press"
+	Input           EventType = "input"
+	Submit          EventType = "submit"
+	FocusChanged    EventType = "focus"
+	Hover           EventType = "hover"
+	LayoutRect      EventType = "layout_rect"
+	ViewportChanged EventType = "viewport"
+	Scroll          EventType = "scroll"
+	Error           EventType = "error"
+	Unmounted       EventType = "unmounted"
 )
 
 // Event contains the fields for Type. Rect is [x, y, width, height].
@@ -41,6 +43,8 @@ type Event struct {
 	Focused, Hovered bool
 	Rect             [4]float32
 	Scale            float32
+	Viewport         Viewport
+	Position         ScrollPosition
 	Message          string
 	Target           string
 }

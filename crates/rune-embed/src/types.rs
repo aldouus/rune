@@ -347,6 +347,16 @@ pub enum TreeOp {
 /// Event emitted from Rune back to the driving external runtime.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EmbedEvent {
+    Viewport {
+        id: NodeId,
+        key: Option<String>,
+        viewport: Viewport,
+    },
+    Scroll {
+        id: NodeId,
+        key: Option<String>,
+        position: ScrollPosition,
+    },
     Link {
         id: NodeId,
         key: Option<String>,
@@ -396,6 +406,26 @@ pub enum EmbedEvent {
     },
     /// Emitted once when the handle is unmounted or its host window quits.
     Unmounted,
+}
+
+/// Window and safe-area measurements are logical points, ordered top, right, bottom, left.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Viewport {
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+    pub dark: bool,
+    pub safe_area: [f32; 4],
+    pub keyboard: f32,
+}
+
+/// Scroll coordinates, maximum offsets, viewport size and painted offsets in logical points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollPosition {
+    pub offset: [f32; 2],
+    pub max: [f32; 2],
+    pub viewport: [f32; 2],
+    pub drawn: [f32; 2],
 }
 
 /// Canonical wire command envelope shared by `wasm-bindgen` and desktop stdio/IPC hosts.

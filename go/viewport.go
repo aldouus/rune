@@ -10,3 +10,12 @@ type Viewport struct {
 	SafeArea [4]float32 `json:"safe_area"`
 	Keyboard float32    `json:"keyboard"`
 }
+
+// ScrollPosition includes both the logical target and the painted position.
+// Each pair uses horizontal then vertical points.
+type ScrollPosition struct {
+	Offset   [2]float32
+	Max      [2]float32
+	Viewport [2]float32
+	Drawn    [2]float32
+}

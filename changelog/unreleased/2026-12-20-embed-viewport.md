@@ -1,0 +1,1 @@
+- Embedded lists can mount variable-height rows by stable ID. Hosts can subscribe to scroll positions, window size, safe area, keyboard inset, display scale, and system appearance.

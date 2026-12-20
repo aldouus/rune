@@ -143,6 +143,9 @@ pub struct NodeProps {
     pub label: Option<String>,
     pub role: Option<RoleKind>,
     pub test_id: Option<String>,
+    pub virtual_row_height: Option<f32>,
+    pub on_scroll: bool,
+    pub on_viewport: bool,
     pub spans: Option<Vec<TextSpan>>,
     pub paths: Option<Vec<VectorPath>>,
     pub view_box: Option<[f32; 2]>,
@@ -237,6 +240,9 @@ pub struct PropsPatch {
     pub label: PropChange<String>,
     pub role: PropChange<RoleKind>,
     pub test_id: PropChange<String>,
+    pub virtual_row_height: PropChange<f32>,
+    pub on_scroll: Option<bool>,
+    pub on_viewport: Option<bool>,
     pub spans: PropChange<Vec<TextSpan>>,
     pub paths: PropChange<Vec<VectorPath>>,
     pub view_box: PropChange<[f32; 2]>,
@@ -269,6 +275,9 @@ fn check_color(c: Option<&ColorSpec>) -> Result<(), PatchError> {
 }
 
 pub(crate) fn validate_props(p: &NodeProps, limits: Limits) -> Result<(), PatchError> {
+    if let Some(height) = p.virtual_row_height {
+        check_row_height(height)?;
+    }
     if let Some(runs) = &p.spans {
         validate_spans(runs, limits)?;
     }
@@ -292,6 +301,13 @@ pub(crate) fn validate_props(p: &NodeProps, limits: Limits) -> Result<(), PatchE
     Ok(())
 }
 
+fn check_row_height(height: f32) -> Result<(), PatchError> {
+    if !height.is_finite() || height <= 0. {
+        return Err(PatchError::InvalidProperty("estimated row height"));
+    }
+    Ok(())
+}
+
 fn check_box(size: [f32; 2]) -> Result<(), PatchError> {
     if size.iter().any(|v| !v.is_finite() || *v <= 0.) {
         return Err(PatchError::InvalidProperty("view box"));
@@ -300,6 +316,9 @@ fn check_box(size: [f32; 2]) -> Result<(), PatchError> {
 }
 
 pub(crate) fn validate_props_patch(p: &PropsPatch, limits: Limits) -> Result<(), PatchError> {
+    if let PropChange::Set(height) = p.virtual_row_height {
+        check_row_height(height)?;
+    }
     if let PropChange::Set(runs) = &p.spans {
         validate_spans(runs, limits)?;
     }
@@ -379,6 +398,7 @@ pub(crate) fn sanitize_props(src: &NodeProps) -> NodeProps {
     }
     clean!(w h w_frac h_frac min_w max_w min_h max_h grow shrink aspect_ratio pad px py pt pr pb pl mt
         mr mb ml gap radius border_width font_size font_weight line_height tracking);
+    clean!(virtual_row_height);
     out.absolute = out.absolute.and_then(clean_pair);
     out.corners = out.corners.and_then(clean_quad);
     out.opacity = out.opacity.and_then(clean_f32).map(|o| o.clamp(0.0, 1.0));
@@ -430,6 +450,8 @@ pub(crate) fn apply_props_patch(dst: &mut NodeProps, p: &PropsPatch, apply_value
         selection_color label test_id);
     apply!(copy: view_box image_fit);
     apply!(clone: spans paths pixels);
+    apply!(bool: on_scroll on_viewport);
+    apply!(f32: virtual_row_height);
     c |= apply_clean(&mut dst.absolute, p.absolute, clean_pair);
     c |= apply_clean(&mut dst.corners, p.corners, clean_quad);
     c |= apply_clean(&mut dst.opacity, p.opacity, |o| {

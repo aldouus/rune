@@ -39,11 +39,33 @@ pub(crate) fn sanitize_layout_rect(rect: [f32; 4], scale: f32) -> ([f32; 4], f32
 ///
 /// Pass directly to [`rune::AppSpec::new`], [`rune::Runtime::new`], or `rune::embed::LayerHost`
 /// when embedding manually.
-pub fn embed_view(state: &EmbedState, _cx: &mut Cx<EmbedState>) -> El {
+pub fn embed_view(state: &EmbedState, cx: &mut Cx<EmbedState>) -> El {
     let store = state.store();
     let Some(root_id) = store.root() else {
+        state.viewport.set(None);
         return el().key("embed:empty");
     };
+    if store.props_of(root_id).is_some_and(|p| p.on_viewport) {
+        let (width, height) = cx.window_size();
+        let viewport = crate::Viewport {
+            width,
+            height,
+            scale: cx.env().scale,
+            dark: cx.system_dark(),
+            safe_area: cx.safe_area(),
+            keyboard: cx.keyboard_inset(),
+        };
+        let current = Some((root_id, viewport));
+        if state.viewport.replace(current) != current {
+            state.emit(EmbedEvent::Viewport {
+                id: root_id,
+                key: state.node_key_owned(root_id),
+                viewport,
+            });
+        }
+    } else {
+        state.viewport.set(None);
+    }
     build_node(store, root_id, 0)
 }
 
@@ -123,6 +145,30 @@ fn build_node_inner(store: &TreeStore, id: NodeId, node: &RetainedNode, depth: u
 
     if node.kind.is_container() && !node.children.is_empty() {
         let next_depth = depth.saturating_add(1);
+        if node.kind == NodeKind::Col
+            && let Some(height) = props.virtual_row_height
+        {
+            return out
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows_key_with(
+                    node.children.len(),
+                    height,
+                    move |s: &EmbedState, index, emit| {
+                        if let Some(row) =
+                            s.store().children_of(id).and_then(|rows| rows.get(index))
+                        {
+                            emit(&row.element_key());
+                        }
+                    },
+                    move |s: &EmbedState, index| {
+                        let store = s.store();
+                        store
+                            .children_of(id)
+                            .and_then(|rows| rows.get(index))
+                            .map_or_else(el, |row| build_node(store, *row, next_depth))
+                    },
+                );
+        }
         out = out.children(
             node.children
                 .iter()
@@ -338,6 +384,21 @@ fn apply_event_and_a11y_props(
             s.emit(EmbedEvent::DoublePress { id, key });
             tx.live_only();
         }));
+    }
+    if props.on_scroll {
+        out = out.on_scroll_offset_state(move |state: &mut EmbedState, pos, tx| {
+            state.emit(EmbedEvent::Scroll {
+                id,
+                key: state.node_key_owned(id),
+                position: crate::ScrollPosition {
+                    offset: pos.offset,
+                    max: pos.max,
+                    viewport: pos.viewport,
+                    drawn: pos.drawn,
+                },
+            });
+            tx.live_only();
+        });
     }
     if props.on_focus {
         let is_input = kind == NodeKind::TextInput;

@@ -142,6 +142,23 @@ Rune paints the paths in order. A path can use a fill, a stroke, or both.
 Spans inherit the parent text style. A link emits `Link` with the supplied `Target` string.
 Your handler decides how to handle it. `SetText` replaces styled runs with plain text.
 
+### Virtualize long lists
+
+Place a `Col` with a positive `virtual_row_height` inside a scroll container.
+Give each direct child a stable numeric ID. The height is an estimate in points.
+Rune retains the row descriptions and only builds the visible range and a buffer.
+It remembers measured heights by ID. Use `ScrollIntoView` to reveal an unmounted row.
+
+```go
+ui.Create(1, ui.Col, ui.Props{"w_full": true, "h_full": true, "scroll": "vertical", "on_scroll": true, "on_viewport": true})
+ui.Create(2, ui.Col, ui.Props{"w_full": true, "virtual_row_height": 44})
+```
+
+Set `on_scroll` on the scrolling container to receive `Scroll` events.
+`Event.Position` includes offsets, limits, viewport size, and the drawn position in points.
+Set `on_viewport` on the root to receive `ViewportChanged` at mount and when display settings change.
+`Event.Viewport` includes the size, scale, system appearance, keyboard height, and safe area.
+
 ### Receive events
 
 - Enable the relevant properties, such as `on_press`, `on_input`, `on_submit`, `on_focus`, or `on_hover`.
