@@ -110,6 +110,7 @@ func Run(a App) error {
 	if err != nil {
 		return err
 	}
+	installPresence(n.host)
 	if runtime.GOOS == "android" {
 		if err := result(C.rune_go_run(n.window)); err != nil {
 			n.release()

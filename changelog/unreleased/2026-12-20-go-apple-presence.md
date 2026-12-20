@@ -1,0 +1,1 @@
+- Native Go windows on macOS and iOS can request system identity verification. Headless replays continue to use simulated replies.

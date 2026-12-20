@@ -237,7 +237,9 @@ Headless runs and `RUNE_CREDENTIALS=memory` use process memory. Check `Persisten
 
 `host.RequestPresence(reason, allowDeviceCredential)` returns a channel that receives one error.
 Wait for the result on a worker goroutine. Continue the protected action only when the result is nil.
-Rune presents a system prompt on Android. Hosts without a presenter report `ErrPresenceUnavailable`.
+Rune presents a system prompt on Android, iOS and macOS. Hosts without a presenter report `ErrPresenceUnavailable`.
+On iOS include `NSFaceIDUsageDescription` in the app's property list for Face ID.
+When linking a Go archive on Apple platforms include `-framework LocalAuthentication`.
 Call `ResolvePresence(true)` or `ResolvePresence(false)` between two frames to test the result in `Replay`.
 
 ### Native notifications

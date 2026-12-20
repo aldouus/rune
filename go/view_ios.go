@@ -17,6 +17,7 @@ func NewView(a App) (unsafe.Pointer, error) {
 	if err != nil {
 		return nil, err
 	}
+	installPresence(n.host)
 	var view unsafe.Pointer
 	if err := result(C.rune_go_view(n.window, &view)); err != nil {
 		n.release()

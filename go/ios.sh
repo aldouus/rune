@@ -29,7 +29,7 @@ xcrun --sdk "$sdk" swiftc -sdk "$sdk_path" -target "$arch" -parse-as-library \
   -I "$dir/include" -import-objc-header "$dir/counter.h" \
   ios/RuneView/Sources/RuneView/*.swift go/example/ios/Counter.swift \
   "$dir/counter.a" "$dir/$profile/librune_go.a" \
-  -framework UIKit -framework UniformTypeIdentifiers -framework PhotosUI \
+  -framework UIKit -framework UniformTypeIdentifiers -framework PhotosUI -framework LocalAuthentication \
   -framework QuartzCore -framework CoreFoundation -framework Security \
   -framework CoreGraphics -framework Network -framework AudioToolbox \
   -framework AVFoundation -framework CoreMedia -framework CoreText \
