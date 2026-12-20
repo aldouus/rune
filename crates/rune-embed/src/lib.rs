@@ -28,6 +28,7 @@
 
 #![forbid(unsafe_code)]
 
+mod content;
 mod events;
 mod headless;
 mod host;
@@ -45,6 +46,11 @@ mod host_tests;
 #[cfg(test)]
 mod store_tests;
 
+pub use content::ImageFit;
+pub use content::PixelBuffer;
+pub use content::StrokeCap;
+pub use content::TextSpan;
+pub use content::VectorPath;
 pub use headless::HeadlessEmbed;
 pub use host::EmbedHandle;
 pub use host::EmbedOptions;

@@ -3,6 +3,7 @@
 use rune_json::Node;
 
 use super::{Decode, Encode, Error, Writer};
+use crate::content::{ImageFit, PixelBuffer, StrokeCap, TextSpan, VectorPath};
 use crate::props::{NodeProps, PropChange, PropsPatch};
 use crate::types::{
     ClipMode, ColorSpec, CursorKind, InputModeKind, ItemsAlign, Justify, RoleKind, ScrollMode,
@@ -139,6 +140,53 @@ macro_rules! impl_props_patch_json {
     };
 }
 
+impl_default_struct_json!(TextSpan, "TextSpan", [
+    text: String, color: Option<ColorSpec>, background: Option<ColorSpec>,
+    weight: Option<f32>, size: Option<f32>, italic: bool, mono: bool,
+    underline: Option<ColorSpec>, link: Option<String>,
+]);
+
+impl_default_struct_json!(VectorPath, "VectorPath", [
+    d: String, fill: Option<ColorSpec>, stroke: Option<ColorSpec>, width: Option<f32>,
+    cap: Option<StrokeCap>, even_odd: bool,
+]);
+
+impl Encode for PixelBuffer {
+    fn encode(&self, w: &mut Writer<'_>) -> Result<(), Error> {
+        let mut object = w.object();
+        object.field("width", &self.width)?;
+        object.field("height", &self.height)?;
+        object.field_str("rgba", &rune_base64::STANDARD.encode(&self.rgba));
+        object.end();
+        Ok(())
+    }
+}
+
+impl Decode for PixelBuffer {
+    fn decode(node: Node<'_>) -> Result<Self, Error> {
+        let width = u32::decode(
+            node.get("width")
+                .ok_or_else(|| Error::missing_field("width"))?,
+        )?;
+        let height = u32::decode(
+            node.get("height")
+                .ok_or_else(|| Error::missing_field("height"))?,
+        )?;
+        let len = Self::len_for(width, height).map_err(|e| Error::msg(e.to_string()))?;
+        let raw = node
+            .get("rgba")
+            .and_then(|n| n.as_str())
+            .ok_or_else(|| Error::missing_field("rgba"))?;
+        if Some(raw.len()) != rune_base64::STANDARD.encoded_len(len) {
+            return Err(Error::msg("incorrect RGBA byte count"));
+        }
+        let rgba = rune_base64::STANDARD
+            .decode(raw)
+            .map_err(|_| Error::msg("invalid base64 pixels"))?;
+        Self::new(width, height, rgba).map_err(|e| Error::msg(e.to_string()))
+    }
+}
+
 impl_default_struct_json!(
     NodeProps,
     "NodeProps",
@@ -219,6 +267,11 @@ impl_default_struct_json!(
         label: Option<String>,
         role: Option<RoleKind>,
         test_id: Option<String>,
+        spans: Option<Vec<TextSpan>>,
+        paths: Option<Vec<VectorPath>>,
+        view_box: Option<[f32; 2]>,
+        pixels: Option<PixelBuffer>,
+        image_fit: Option<ImageFit>,
     ]
 );
 
@@ -299,4 +352,9 @@ impl_props_patch_json!([
     label: PropChange<String> => PropChange::is_keep,
     role: PropChange<RoleKind> => PropChange::is_keep,
     test_id: PropChange<String> => PropChange::is_keep,
+    spans: PropChange<Vec<TextSpan>> => PropChange::is_keep,
+    paths: PropChange<Vec<VectorPath>> => PropChange::is_keep,
+    view_box: PropChange<[f32; 2]> => PropChange::is_keep,
+    pixels: PropChange<PixelBuffer> => PropChange::is_keep,
+    image_fit: PropChange<ImageFit> => PropChange::is_keep,
 ]);

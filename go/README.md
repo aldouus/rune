@@ -108,7 +108,7 @@ Rune reuses unchanged subtrees without live text inputs and samples motion betwe
 | Remove nodes | `Remove`, `Clear` |
 | Request layout or input | `WantRects`, `Focus`, `Blur`, `ScrollTo`, `ScrollIntoView` |
 
-Use `Box`, `Col`, or `Row` as containers. Use `Text`, `TextInput`, or `Spacer` as leaves.
+Use `Box`, `Col`, or `Row` as containers. Use `Text`, `TextInput`, `Image`, `Vector`, or `Spacer` as leaves.
 `Host.ReplaceTree` accepts a nested `Tree` for a whole screen. Reuse input IDs to preserve editing state.
 The binding covers the [rune-embed surface](../crates/rune-embed/src/lib.rs). Rust-only widgets need a corresponding embed operation or property.
 
@@ -116,6 +116,31 @@ The binding covers the [rune-embed surface](../crates/rune-embed/src/lib.rs). Ru
 For example, `PatchProps(1, Props{"w": nil, "h_full": true})` clears the width and requests full height.
 Omit a property to keep it. Use `false` to reset a boolean.
 `SetProps` replaces all properties.
+
+### Draw rich text, images, and paths
+
+```go
+pixels, err := ui.NewPixels(decodedImage)
+if err != nil { return err }
+ops := ui.Patch{
+    ui.Create(20, ui.Image, ui.Props{"pixels": pixels, "image_fit": "fit", "w": 80, "h": 80}),
+    ui.Create(21, ui.Vector, ui.Props{"w": 20, "h": 20, "paths": []ui.Path{
+        {D: "M4 12L10 18L20 6", Stroke: "#28bc60", Width: 2},
+    }}),
+    ui.Create(22, ui.Text, ui.Props{"wrap_text": true, "spans": []ui.Span{
+        {Text: "Read ", Weight: 600},
+        {Text: "more", Link: "details", Color: "#3694ff"},
+    }}),
+}
+```
+
+Pass a Go `image.Image` to `NewPixels` or supply tight, straight-alpha RGBA8 rows in `Pixels`.
+A buffer can hold 16 MiB. Neither dimension can exceed 16,384 pixels.
+Choose `fit`, `fill`, or `stretch` for `image_fit`.
+Vectors use a 24 × 24 view box by default. Set `view_box` to a width and height pair to change it.
+Rune paints the paths in order. A path can use a fill, a stroke, or both.
+Spans inherit the parent text style. A link emits `Link` with the supplied `Target` string.
+Your handler decides how to handle it. `SetText` replaces styled runs with plain text.
 
 ### Receive events
 

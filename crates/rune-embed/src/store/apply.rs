@@ -59,7 +59,7 @@ impl TreeStore {
                 if node.kind != NodeKind::Text {
                     return Err(PatchError::NotText(*id));
                 }
-                if node.props.text.as_deref() == Some(text.as_str()) {
+                if node.props.spans.take().is_none() && node.props.text.as_deref() == Some(text.as_str()) {
                     return Ok(false);
                 }
                 // Reuse the old text's buffer when it has room.

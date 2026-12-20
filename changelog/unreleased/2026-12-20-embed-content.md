@@ -1,0 +1,1 @@
+- Embedded apps can display RGBA images, draw SVG paths, and compose text with styled runs and clickable links. Go exposes these primitives through `Pixels`, `Path`, and `Span`.

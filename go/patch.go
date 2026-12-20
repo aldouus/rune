@@ -12,6 +12,8 @@ const (
 	Spacer    Kind = "spacer"
 	Text      Kind = "text"
 	TextInput Kind = "text_input"
+	Image     Kind = "image"
+	Vector    Kind = "vector"
 )
 
 // Props uses rune-embed's wire names. In PatchProps, omit a field to keep it,

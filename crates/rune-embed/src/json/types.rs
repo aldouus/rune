@@ -3,6 +3,7 @@
 use rune_json::{ArrayIter, Node};
 
 use super::{Decode, Encode, Error, ObjectWriter, Writer};
+use crate::content::{ImageFit, StrokeCap};
 use crate::props::NodeProps;
 use crate::types::{
     ClipMode, ColorSpec, CursorKind, EmbedEvent, HostCommand, InputModeKind, ItemsAlign, Justify,
@@ -51,8 +52,12 @@ macro_rules! impl_unit_enum_json {
 impl_unit_enum_json!(
     NodeKind,
     "NodeKind",
-    [Box => "box", Row => "row", Col => "col", Spacer => "spacer", Text => "text", TextInput => "text_input"]
+    [Box => "box", Row => "row", Col => "col", Spacer => "spacer", Text => "text", TextInput => "text_input",
+        Image => "image", Vector => "vector"]
 );
+
+impl_unit_enum_json!(ImageFit, "ImageFit", [Fit => "fit", Fill => "fill", Stretch => "stretch"]);
+impl_unit_enum_json!(StrokeCap, "StrokeCap", [Round => "round", Butt => "butt", Square => "square"]);
 
 impl_unit_enum_json!(
     ItemsAlign,
@@ -520,6 +525,11 @@ fn begin_event<'w>(
 impl Encode for EmbedEvent {
     fn encode(&self, w: &mut Writer<'_>) -> Result<(), Error> {
         match self {
+            Self::Link { id, key, target } => {
+                let mut obj = begin_event(w,"link",id,key)?;
+                obj.field_str("target",target);
+                obj.end();
+            }
             Self::Press { id, key } => begin_event(w, "press", id, key)?.end(),
             Self::DoublePress { id, key } => begin_event(w, "double_press", id, key)?.end(),
             Self::Input { id, key, value, seq, anchor, focus } => {
@@ -562,10 +572,11 @@ impl Encode for EmbedEvent {
 impl Decode for EmbedEvent {
     fn decode(node: Node<'_>) -> Result<Self, Error> {
         const VARIANTS: &[&str] = &[
-            "press", "double_press", "input", "submit", "focus", "hover", "layout_rect", "error",
+            "link", "press", "double_press", "input", "submit", "focus", "hover", "layout_rect", "error",
             "unmounted",
         ];
         match take_tag(node, "type")? {
+            "link" => Ok(Self::Link {id:req(node,"id")?,key:def(node,"key")?,target:req(node,"target")?}),
             "press" => Ok(Self::Press { id: req(node, "id")?, key: def(node, "key")? }),
             "double_press" => Ok(Self::DoublePress { id: req(node, "id")?, key: def(node, "key")? }),
             "input" => Ok(Self::Input {

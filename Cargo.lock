@@ -1616,6 +1616,7 @@ version = "0.0.1"
 dependencies = [
  "js-sys",
  "rune",
+ "rune-base64",
  "rune-core",
  "rune-json",
  "wasm-bindgen",

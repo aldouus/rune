@@ -44,6 +44,10 @@ pub enum NodeKind {
     Text,
     /// Controlled single- or multi-line text input leaf (`rune::text_input(...)`).
     TextInput,
+    /// Straight-alpha image supplied by the application.
+    Image,
+    /// A vector canvas described by SVG path commands.
+    Vector,
 }
 
 impl NodeKind {
@@ -322,17 +326,11 @@ pub enum TreeOp {
     ///
     /// When `recursive` is `true`, deletes all descendant nodes as well; when `false`, leaves
     /// direct children detached in the store.
-    Remove {
-        id: NodeId,
-        recursive: bool,
-    },
+    Remove { id: NodeId, recursive: bool },
     /// Replaces the set of nodes observed for [`EmbedEvent::LayoutRect`] reports.
     WantRects { ids: Vec<NodeId> },
     /// Requests programmatic keyboard focus on `id` (`ring` controls focus-ring visibility).
-    Focus {
-        id: NodeId,
-        ring: bool,
-    },
+    Focus { id: NodeId, ring: bool },
     /// Clears keyboard focus.
     Blur,
     /// Scrolls container `id` to `(x, y)` in logical points.
@@ -349,6 +347,11 @@ pub enum TreeOp {
 /// Event emitted from Rune back to the driving external runtime.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EmbedEvent {
+    Link {
+        id: NodeId,
+        key: Option<String>,
+        target: String,
+    },
     Press {
         id: NodeId,
         key: Option<String>,
@@ -388,7 +391,9 @@ pub enum EmbedEvent {
         scale: f32,
     },
     /// Reports an asynchronously applied patch or tree-replacement error.
-    Error { message: String },
+    Error {
+        message: String,
+    },
     /// Emitted once when the handle is unmounted or its host window quits.
     Unmounted,
 }
@@ -483,6 +488,7 @@ pub enum PatchError {
         limit: usize,
     },
     InvalidColor(String),
+    InvalidProperty(&'static str),
     InvalidJson(String),
     AtOp {
         index: usize,
@@ -520,6 +526,7 @@ impl fmt::Display for PatchError {
                 write!(f, "{what} exceeds configured limit ({limit})")
             }
             Self::InvalidColor(raw) => write!(f, "invalid colour specification: {raw}"),
+            Self::InvalidProperty(name) => write!(f, "invalid {name}"),
             Self::InvalidJson(msg) => write!(f, "invalid JSON payload: {msg}"),
             Self::AtOp { index, source } => write!(f, "patch op {index}: {source}"),
         }

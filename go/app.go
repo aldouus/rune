@@ -19,6 +19,7 @@ type EventType string
 
 const (
 	Press        EventType = "press"
+	Link         EventType = "link"
 	DoublePress  EventType = "double_press"
 	Input        EventType = "input"
 	Submit       EventType = "submit"
@@ -41,6 +42,7 @@ type Event struct {
 	Rect             [4]float32
 	Scale            float32
 	Message          string
+	Target           string
 }
 
 // App submits Initial once. OnReady can launch workers after Rune's first frame.

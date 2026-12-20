@@ -1,6 +1,7 @@
 //! Node property definitions ([`NodeProps`], [`PropsPatch`], [`PropChange`]) and
 //! finite-float sanitization / patch-application helpers.
 
+use crate::content::{ImageFit, PixelBuffer, TextSpan, VectorPath, validate_paths, validate_spans};
 use crate::types::{
     ClipMode, ColorSpec, CursorKind, InputModeKind, ItemsAlign, Justify, Limits, PatchError,
     RoleKind, ScrollMode, TextAlign,
@@ -142,6 +143,11 @@ pub struct NodeProps {
     pub label: Option<String>,
     pub role: Option<RoleKind>,
     pub test_id: Option<String>,
+    pub spans: Option<Vec<TextSpan>>,
+    pub paths: Option<Vec<VectorPath>>,
+    pub view_box: Option<[f32; 2]>,
+    pub pixels: Option<PixelBuffer>,
+    pub image_fit: Option<ImageFit>,
 }
 
 /// Partial property update applied by [`TreeOp::PatchProps`].
@@ -231,6 +237,11 @@ pub struct PropsPatch {
     pub label: PropChange<String>,
     pub role: PropChange<RoleKind>,
     pub test_id: PropChange<String>,
+    pub spans: PropChange<Vec<TextSpan>>,
+    pub paths: PropChange<Vec<VectorPath>>,
+    pub view_box: PropChange<[f32; 2]>,
+    pub pixels: PropChange<PixelBuffer>,
+    pub image_fit: PropChange<ImageFit>,
 }
 
 pub(crate) fn check_str(s: &str, what: &'static str, limits: Limits) -> Result<(), PatchError> {
@@ -258,6 +269,15 @@ fn check_color(c: Option<&ColorSpec>) -> Result<(), PatchError> {
 }
 
 pub(crate) fn validate_props(p: &NodeProps, limits: Limits) -> Result<(), PatchError> {
+    if let Some(runs) = &p.spans {
+        validate_spans(runs, limits)?;
+    }
+    if let Some(paths) = &p.paths {
+        validate_paths(paths, limits)?;
+    }
+    if let Some(size) = p.view_box {
+        check_box(size)?;
+    }
     check_opt_str(p.text.as_deref(), "text", limits)?;
     check_opt_str(p.value.as_deref(), "value", limits)?;
     check_opt_str(p.placeholder.as_deref(), "placeholder", limits)?;
@@ -272,7 +292,23 @@ pub(crate) fn validate_props(p: &NodeProps, limits: Limits) -> Result<(), PatchE
     Ok(())
 }
 
+fn check_box(size: [f32; 2]) -> Result<(), PatchError> {
+    if size.iter().any(|v| !v.is_finite() || *v <= 0.) {
+        return Err(PatchError::InvalidProperty("view box"));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_props_patch(p: &PropsPatch, limits: Limits) -> Result<(), PatchError> {
+    if let PropChange::Set(runs) = &p.spans {
+        validate_spans(runs, limits)?;
+    }
+    if let PropChange::Set(paths) = &p.paths {
+        validate_paths(paths, limits)?;
+    }
+    if let PropChange::Set(size) = p.view_box {
+        check_box(size)?;
+    }
     for (change, what) in [
         (&p.text, "text"),
         (&p.value, "value"),
@@ -392,6 +428,8 @@ pub(crate) fn apply_props_patch(dst: &mut NodeProps, p: &PropsPatch, apply_value
         role);
     apply!(clone: fill border_color text color placeholder placeholder_color caret_color
         selection_color label test_id);
+    apply!(copy: view_box image_fit);
+    apply!(clone: spans paths pixels);
     c |= apply_clean(&mut dst.absolute, p.absolute, clean_pair);
     c |= apply_clean(&mut dst.corners, p.corners, clean_quad);
     c |= apply_clean(&mut dst.opacity, p.opacity, |o| {

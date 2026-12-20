@@ -24,6 +24,34 @@ where
 }
 
 #[test]
+fn content_uses_lossless_pixels_and_bounded_spans() {
+    use crate::{ImageFit, PixelBuffer, StrokeCap, TextSpan, VectorPath};
+    let pixels = PixelBuffer::new(2, 1, vec![1,2,3,4,5,6,7,8]).unwrap();
+    assert!(PixelBuffer::new(2, 1, vec![0; 9]).is_err());
+    assert!(PixelBuffer::new(u32::MAX, u32::MAX, vec![]).is_err());
+    let props = NodeProps {
+        pixels: Some(pixels),
+        image_fit: Some(ImageFit::Fill),
+        paths: Some(vec![VectorPath {
+            d: "M0 0L1 1".into(), stroke: Some(ColorSpec::Hex("#444444".into())),
+            cap: Some(StrokeCap::Square), ..Default::default()
+        }]),
+        view_box: Some([16., 16.]),
+        spans: Some(vec![TextSpan {
+            text: "café".into(), link: Some("item".into()), ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    round_trip(&props);
+    round_trip(&EmbedEvent::Link {id:NodeId(2),key:None,target:"item".into()});
+    assert!(crate::props::validate_props(&props, Limits {max_string_bytes: 8, ..Default::default()}).is_err());
+    let mut tree = crate::TreeStore::default();
+    tree.replace_tree(TreeSpec::new(NodeId(1),NodeKind::Text).props(props)).unwrap();
+    tree.apply_ops(&[TreeOp::SetText{id:NodeId(1),text:"plain".into()}]).unwrap();
+    assert!(tree.props_of(NodeId(1)).unwrap().spans.is_none());
+}
+
+#[test]
 fn unit_enums_and_color_spec_round_trip() {
     assert_eq!(to_string(&NodeKind::TextInput).unwrap(), "\"text_input\"");
     round_trip(&NodeKind::TextInput);

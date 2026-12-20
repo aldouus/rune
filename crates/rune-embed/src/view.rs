@@ -1,6 +1,8 @@
 //! Builds a [`rune::El`] tree from [`crate::EmbedState`], reusing unchanged subtrees via
 //! [`rune::memo::memo_with_hash`] and flushing queued [`TxCmd`]s onto [`rune::Tx`].
 
+mod content;
+
 use rune::{
     Color, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, TxHandler, col, edit_access_opt, el, row,
     spacer, text, text_input,
@@ -88,6 +90,9 @@ fn build_node_inner(store: &TreeStore, id: NodeId, node: &RetainedNode, depth: u
         NodeKind::Row => row(),
         NodeKind::Col => col(),
         NodeKind::Spacer => spacer(),
+        NodeKind::Image => content::image(props),
+        NodeKind::Vector => content::vector(props),
+        NodeKind::Text if props.spans.is_some() => content::styled_text(id, props),
         NodeKind::Text => {
             let content = props.text.as_deref().unwrap_or("");
             let style = build_text_style(props);
