@@ -1,5 +1,6 @@
 //! `rune-json` codec implementations for `rune-embed` wire protocol types.
 
+use rune::Edge;
 use rune_json::{ArrayIter, Node};
 
 use super::{Decode, Encode, Error, Writer};
@@ -57,6 +58,9 @@ impl_unit_enum_json!(
         Image => "image", Vector => "vector"]
 );
 
+impl_unit_enum_json!(Edge, "Edge", [
+    Leading => "leading", Trailing => "trailing", Top => "top", Bottom => "bottom"
+]);
 impl_unit_enum_json!(ImageFit, "ImageFit", [Fit => "fit", Fill => "fill", Stretch => "stretch"]);
 impl_unit_enum_json!(StrokeCap, "StrokeCap", [Round => "round", Butt => "butt", Square => "square"]);
 impl_unit_enum_json!(GesturePhase, "GesturePhase", [
@@ -451,6 +455,8 @@ impl Encode for TreeOp {
             Self::WantRects { ids } => encode_tagged!(w, "op" => "want_rects", "ids" => ids),
             Self::Focus { id, ring } => encode_tagged!(w, "op" => "focus", "id" => id, "ring" => ring),
             Self::Blur => encode_tagged!(w, "op" => "blur"),
+            Self::Animate => encode_tagged!(w, "op" => "animate"),
+            Self::Instant => encode_tagged!(w, "op" => "instant"),
             Self::ScrollTo { id, x, y, instant } => encode_tagged!(w, "op" => "scroll_to", "id" => id, "x" => x, "y" => y, "instant" => instant),
             Self::ScrollIntoView { id } => encode_tagged!(w, "op" => "scroll_into_view", "id" => id),
         }
@@ -462,7 +468,7 @@ impl Decode for TreeOp {
         const VARIANTS: &[&str] = &[
             "clear", "set_root", "create", "set_key", "set_props", "patch_props", "set_text",
             "set_value", "set_children", "insert_child", "remove_child", "move_child", "remove",
-            "want_rects", "focus", "blur", "scroll_to", "scroll_into_view",
+            "want_rects", "focus", "blur", "animate", "instant", "scroll_to", "scroll_into_view",
         ];
         match take_tag(node, "op")? {
             "clear" => Ok(Self::Clear),
@@ -499,6 +505,8 @@ impl Decode for TreeOp {
             "want_rects" => Ok(Self::WantRects { ids: req(node, "ids")? }),
             "focus" => Ok(Self::Focus { id: req(node, "id")?, ring: def(node, "ring")? }),
             "blur" => Ok(Self::Blur),
+            "animate" => Ok(Self::Animate),
+            "instant" => Ok(Self::Instant),
             "scroll_to" => Ok(Self::ScrollTo {
                 id: req(node, "id")?,
                 x: req(node, "x")?,

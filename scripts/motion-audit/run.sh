@@ -20,6 +20,7 @@ scenario() {
 }
 
 scenario live-tail
+scenario embed-motion
 scenario rising-launch
 scenario launch-caret
 scenario matched-crop

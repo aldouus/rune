@@ -177,6 +177,29 @@ A handler error ends the session. A full queue of 256 pending events ends it wit
 The mobile entry points return after setup and log later errors.
 Rune also enforces its [tree limits](../crates/rune-embed/src/types.rs), including 100,000 nodes and 128 levels.
 
+### Animate an update
+
+Give the node a `motion` spring to control layout and color changes.
+Use a `transition` to describe how the node enters and leaves the tree.
+Ask Rune to animate the entire patch with `Animate()`. Use `Instant()` to skip motion.
+
+```go
+tile := ui.Props{
+    "motion": ui.Spring{Duration: 0.3},
+    "transition": ui.Transition{Fade: true, Y: 12},
+    "shadow": ui.Shadow{Y: 2, Blur: 10, Color: "#00000022"},
+    "press_scale": 0.97, "hover_fill": "#334455", "press_fill": "#223344",
+}
+// After creating the tile with these properties, move it to the right.
+err := host.Apply(ui.Patch{
+    ui.Animate(), ui.PatchProps(2, ui.Props{"offset": [2]float32{80, 0}}),
+})
+```
+
+Offsets use logical points. Use `scale` for uniform scaling and `rotate` for rotation in radians.
+The spring duration uses seconds. Set bounce between -1 and 1, excluding the endpoints.
+Rune handles intermediate frames and reduced motion. The Go app sends only the target.
+
 ### Handle shortcuts, gestures, and window changes
 
 Set `shortcuts` to a list of chords such as `[]string{"mod+k", "mod+enter"}`.

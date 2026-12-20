@@ -333,6 +333,10 @@ pub enum TreeOp {
     Focus { id: NodeId, ring: bool },
     /// Clears keyboard focus.
     Blur,
+    /// Requests motion for the changes in this patch, including updates from other threads.
+    Animate,
+    /// Applies this patch without motion.
+    Instant,
     /// Scrolls container `id` to `(x, y)` in logical points.
     ScrollTo {
         id: NodeId,

@@ -76,6 +76,8 @@ pub(crate) fn flush_tx_cmds(cmds: impl IntoIterator<Item = TxCmd>, tx: &mut Tx) 
         match cmd {
             TxCmd::Focus { id, ring } => tx.focus(id.element_key(), ring),
             TxCmd::Blur => tx.blur(),
+            TxCmd::Animate => tx.animated(),
+            TxCmd::Instant => tx.instant(),
             TxCmd::ScrollTo { id, x, y, instant } => {
                 if instant {
                     tx.scroll_to_instant(id.element_key(), x, y);
@@ -311,6 +313,15 @@ fn apply_layout_props(mut out: El, props: &NodeProps) -> El {
             ItemsAlign::Baseline => out.items_baseline(),
         };
     }
+    if let Some(align) = props.align_self {
+        out = match align {
+            ItemsAlign::Start => out.self_start(),
+            ItemsAlign::Center => out.self_center(),
+            ItemsAlign::End => out.self_end(),
+            ItemsAlign::Stretch => out.self_stretch(),
+            ItemsAlign::Baseline => out.self_baseline(),
+        };
+    }
     if let Some(justify) = props.justify {
         out = match justify {
             Justify::Start => out.justify_start(),
@@ -351,7 +362,25 @@ fn apply_visual_props(mut out: El, props: &NodeProps) -> El {
     {
         out = out.border(width, c);
     }
-    apply!(out, props; opacity => opacity);
+    apply!(out, props; opacity => opacity, scale => scale, rotate => rotate,
+        press_scale => press_scale, motion => motion);
+    if let Some([x, y]) = props.offset {
+        out = out.offset(x, y);
+    }
+    if let Some(transition) = props.transition {
+        out = out.transition(transition.effect(props.motion));
+    }
+    if let Some(shadow) = &props.shadow
+        && let Some(c) = color(&shadow.color)
+    {
+        out = out.shadow(shadow.y, shadow.blur, c);
+    }
+    if let Some(c) = color(&props.hover_fill) {
+        out = out.hover_fill(c);
+    }
+    if let Some(c) = color(&props.press_fill) {
+        out = out.press_fill(c);
+    }
     if let Some(clip) = props.clip {
         out = match clip {
             ClipMode::Rounded { radius } => out.clip_rounded(radius),

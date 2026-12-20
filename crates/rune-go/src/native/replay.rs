@@ -137,6 +137,14 @@ unsafe extern "C" fn rune_go_settle(rt: *mut TestRuntime) -> Error {
         runtime.frame(0.);
         runtime.settle_all();
         runtime.frame(0.);
+        // Landing can move the hovered node away from the pointer. Advance
+        // interaction tracks to rest, but never chase a repeating animation.
+        for _ in 0..60 {
+            if !runtime.animating() {
+                break;
+            }
+            runtime.frame(1. / 60.);
+        }
         Ok(())
     })
 }

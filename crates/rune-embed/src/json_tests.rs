@@ -52,6 +52,28 @@ fn content_uses_lossless_pixels_and_bounded_spans() {
 }
 
 #[test]
+fn motion_round_trips_and_rejects_invalid_values() {
+    let props = NodeProps {
+        motion: Some(rune::Spring::new(0.3, 0.)),
+        transition: Some(crate::TransitionSpec {
+            edge: Some(rune::Edge::Bottom), fade: true, ..Default::default()
+        }),
+        press_scale: Some(0.9),
+        shadow: Some(crate::ShadowSpec {
+            y: 2., blur: 8., color: Some(ColorSpec::Hex("#00000022".into())),
+        }),
+        ..Default::default()
+    };
+    round_trip(&props);
+    round_trip(&TreeOp::Animate);
+    round_trip(&TreeOp::Instant);
+    let invalid: PropsPatch = from_str(r#"{"motion":{"duration":0}}"#).unwrap();
+    assert!(crate::props::validate_props_patch(&invalid, Limits::default()).is_err());
+    let invalid: NodeProps = from_str(r##"{"shadow":{"blur":-1,"color":"#000"}}"##).unwrap();
+    assert!(crate::props::validate_props(&invalid, Limits::default()).is_err());
+}
+
+#[test]
 fn input_events_keep_node_identity_and_modifiers() {
     use crate::{
         BackData, GesturePhase, KeyData, Modifiers, PointerAction, PointerData, WindowEvent,

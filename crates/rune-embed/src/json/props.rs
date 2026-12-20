@@ -1,7 +1,9 @@
 //! `rune-json` codec implementations for [`PropChange`], [`NodeProps`], and [`PropsPatch`].
 
 use crate::input::{BackData, GesturePhase, KeyData, Modifiers, PointerData};
+use crate::motion::{ShadowSpec, TransitionSpec};
 use crate::{ScrollPosition, Viewport};
+use rune::{Edge, Spring};
 use rune_json::Node;
 
 use super::{Decode, Encode, Error, Writer};
@@ -142,6 +144,13 @@ macro_rules! impl_props_patch_json {
     };
 }
 
+impl_default_struct_json!(Spring, "Spring", [duration: f32, bounce: f32]);
+impl_default_struct_json!(TransitionSpec, "TransitionSpec", [
+    fade: bool, edge: Option<Edge>, x: f32, y: f32, scale: Option<f32>,
+]);
+impl_default_struct_json!(ShadowSpec, "ShadowSpec", [
+    y: f32, blur: f32, color: Option<ColorSpec>,
+]);
 impl_default_struct_json!(KeyData, "KeyData", [
     name:String, mods:Modifiers, repeated:bool, shortcut:Option<String>,
 ]);
@@ -289,6 +298,16 @@ impl_default_struct_json!(
         label: Option<String>,
         role: Option<RoleKind>,
         test_id: Option<String>,
+        motion: Option<Spring>,
+        transition: Option<TransitionSpec>,
+        offset: Option<[f32; 2]>,
+        rotate: Option<f32>,
+        scale: Option<f32>,
+        hover_fill: Option<ColorSpec>,
+        press_fill: Option<ColorSpec>,
+        press_scale: Option<f32>,
+        shadow: Option<ShadowSpec>,
+        align_self: Option<ItemsAlign>,
         on_key: bool,
         shortcuts: Option<Vec<String>>,
         on_pointer_move: bool,
@@ -389,6 +408,16 @@ impl_props_patch_json!([
     label: PropChange<String> => PropChange::is_keep,
     role: PropChange<RoleKind> => PropChange::is_keep,
     test_id: PropChange<String> => PropChange::is_keep,
+    motion: PropChange<Spring> => PropChange::is_keep,
+    transition: PropChange<TransitionSpec> => PropChange::is_keep,
+    offset: PropChange<[f32; 2]> => PropChange::is_keep,
+    rotate: PropChange<f32> => PropChange::is_keep,
+    scale: PropChange<f32> => PropChange::is_keep,
+    hover_fill: PropChange<ColorSpec> => PropChange::is_keep,
+    press_fill: PropChange<ColorSpec> => PropChange::is_keep,
+    press_scale: PropChange<f32> => PropChange::is_keep,
+    shadow: PropChange<ShadowSpec> => PropChange::is_keep,
+    align_self: PropChange<ItemsAlign> => PropChange::is_keep,
     on_key: Option<bool> => Option::is_none,
     shortcuts: PropChange<Vec<String>> => PropChange::is_keep,
     on_pointer_move: Option<bool> => Option::is_none,

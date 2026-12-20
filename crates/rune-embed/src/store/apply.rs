@@ -121,6 +121,14 @@ impl TreeStore {
                 self.pending_tx.push(TxCmd::Blur);
                 Ok(false)
             }
+            TreeOp::Animate => {
+                self.pending_tx.push(TxCmd::Animate);
+                Ok(false)
+            }
+            TreeOp::Instant => {
+                self.pending_tx.push(TxCmd::Instant);
+                Ok(false)
+            }
             TreeOp::ScrollTo { id, x, y, instant } => {
                 if !self.nodes.contains_key(id) {
                     return Err(PatchError::UnknownNode(*id));

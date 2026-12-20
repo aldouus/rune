@@ -35,6 +35,7 @@ mod host;
 mod input;
 #[cfg(feature = "json")]
 mod json;
+mod motion;
 mod props;
 mod store;
 mod types;
@@ -44,6 +45,8 @@ mod wasm;
 
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod motion_tests;
 #[cfg(test)]
 mod store_tests;
 
@@ -79,6 +82,8 @@ pub use json::parse_command_json;
 pub use json::parse_patch_json;
 #[cfg(feature = "json")]
 pub use json::parse_tree_json;
+pub use motion::ShadowSpec;
+pub use motion::TransitionSpec;
 pub use props::NodeProps;
 pub use props::PropChange;
 pub use props::PropsPatch;

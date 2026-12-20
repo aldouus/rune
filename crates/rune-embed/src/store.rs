@@ -19,6 +19,8 @@ pub(crate) enum TxCmd {
         ring: bool,
     },
     Blur,
+    Animate,
+    Instant,
     ScrollTo {
         id: NodeId,
         x: f32,

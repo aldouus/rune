@@ -2,10 +2,12 @@
 //! finite-float sanitization / patch-application helpers.
 
 use crate::content::{ImageFit, PixelBuffer, TextSpan, VectorPath, validate_paths, validate_spans};
+use crate::motion::{ShadowSpec, TransitionSpec, validate_spring};
 use crate::types::{
     ClipMode, ColorSpec, CursorKind, InputModeKind, ItemsAlign, Justify, Limits, PatchError,
     RoleKind, ScrollMode, TextAlign,
 };
+use rune::Spring;
 /// Three-state change wrapper for partial property patches ([`PropsPatch`]).
 ///
 /// In JSON:
@@ -143,6 +145,16 @@ pub struct NodeProps {
     pub label: Option<String>,
     pub role: Option<RoleKind>,
     pub test_id: Option<String>,
+    pub motion: Option<Spring>,
+    pub transition: Option<TransitionSpec>,
+    pub offset: Option<[f32; 2]>,
+    pub rotate: Option<f32>,
+    pub scale: Option<f32>,
+    pub hover_fill: Option<ColorSpec>,
+    pub press_fill: Option<ColorSpec>,
+    pub press_scale: Option<f32>,
+    pub shadow: Option<ShadowSpec>,
+    pub align_self: Option<ItemsAlign>,
     pub on_key: bool,
     pub shortcuts: Option<Vec<String>>,
     pub on_pointer_move: bool,
@@ -252,6 +264,16 @@ pub struct PropsPatch {
     pub label: PropChange<String>,
     pub role: PropChange<RoleKind>,
     pub test_id: PropChange<String>,
+    pub motion: PropChange<Spring>,
+    pub transition: PropChange<TransitionSpec>,
+    pub offset: PropChange<[f32; 2]>,
+    pub rotate: PropChange<f32>,
+    pub scale: PropChange<f32>,
+    pub hover_fill: PropChange<ColorSpec>,
+    pub press_fill: PropChange<ColorSpec>,
+    pub press_scale: PropChange<f32>,
+    pub shadow: PropChange<ShadowSpec>,
+    pub align_self: PropChange<ItemsAlign>,
     pub on_key: Option<bool>,
     pub shortcuts: PropChange<Vec<String>>,
     pub on_pointer_move: Option<bool>,
@@ -299,6 +321,17 @@ fn check_color(c: Option<&ColorSpec>) -> Result<(), PatchError> {
 }
 
 pub(crate) fn validate_props(p: &NodeProps, limits: Limits) -> Result<(), PatchError> {
+    if let Some(spring) = p.motion {
+        validate_spring(spring)?;
+    }
+    if let Some(effect) = p.transition {
+        effect.validate()?;
+    }
+    if let Some(shadow) = &p.shadow {
+        shadow.validate()?;
+    }
+    check_color(p.hover_fill.as_ref())?;
+    check_color(p.press_fill.as_ref())?;
     if let Some(shortcuts) = &p.shortcuts {
         crate::input::validate_shortcuts(shortcuts)?;
     }
@@ -343,6 +376,15 @@ fn check_box(size: [f32; 2]) -> Result<(), PatchError> {
 }
 
 pub(crate) fn validate_props_patch(p: &PropsPatch, limits: Limits) -> Result<(), PatchError> {
+    if let PropChange::Set(spring) = p.motion {
+        validate_spring(spring)?;
+    }
+    if let PropChange::Set(effect) = p.transition {
+        effect.validate()?;
+    }
+    if let PropChange::Set(shadow) = &p.shadow {
+        shadow.validate()?;
+    }
     if let PropChange::Set(shortcuts) = &p.shortcuts {
         crate::input::validate_shortcuts(shortcuts)?;
     }
@@ -370,6 +412,8 @@ pub(crate) fn validate_props_patch(p: &PropsPatch, limits: Limits) -> Result<(),
         }
     }
     for c in [
+        &p.hover_fill,
+        &p.press_fill,
         &p.fill,
         &p.border_color,
         &p.color,
@@ -429,6 +473,8 @@ pub(crate) fn sanitize_props(src: &NodeProps) -> NodeProps {
     clean!(w h w_frac h_frac min_w max_w min_h max_h grow shrink aspect_ratio pad px py pt pr pb pl mt
         mr mb ml gap radius border_width font_size font_weight line_height tracking);
     clean!(virtual_row_height);
+    clean!(rotate scale press_scale);
+    out.offset = out.offset.and_then(clean_pair);
     out.absolute = out.absolute.and_then(clean_pair);
     out.corners = out.corners.and_then(clean_quad);
     out.opacity = out.opacity.and_then(clean_f32).map(|o| o.clamp(0.0, 1.0));
@@ -484,6 +530,10 @@ pub(crate) fn apply_props_patch(dst: &mut NodeProps, p: &PropsPatch, apply_value
     apply!(f32: virtual_row_height);
     apply!(bool: on_key on_pointer_move on_drag on_long_press on_secondary_press on_back on_lifecycle modal window_drag checked selected);
     apply!(clone: shortcuts);
+    apply!(copy: motion transition align_self);
+    c |= apply_clean(&mut dst.offset, p.offset, clean_pair);
+    apply!(clone: hover_fill press_fill shadow);
+    apply!(f32: rotate scale press_scale);
     c |= apply_clean(&mut dst.absolute, p.absolute, clean_pair);
     c |= apply_clean(&mut dst.corners, p.corners, clean_quad);
     c |= apply_clean(&mut dst.opacity, p.opacity, |o| {
