@@ -1,0 +1,1 @@
+- Go apps can read modifier keys during primary presses, replay modified clicks and paint vertical gradients. The scroll documentation now distinguishes viewport size from offset.

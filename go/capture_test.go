@@ -56,6 +56,22 @@ func TestReplaySubtreeAtPhysicalScale(t *testing.T) {
 	}
 }
 
+func TestGradientStops(t *testing.T) {
+	var data []byte
+	app := App{Options: Options{Width: 40, Height: 60}, Initial: Patch{Create(0, Box, Props{
+		"w": 40, "h": 60, "gradient": [2]string{"#ff0000", "#0000ff"},
+	}), SetRoot(0)}}
+	if err := Replay(app, Settle(), Capture(0, &data)); err != nil {
+		t.Fatal(err)
+	}
+	im := decodePNG(t, data)
+	rt, _, bt, _ := im.At(10, 2).RGBA()
+	rb, _, bb, _ := im.At(10, 57).RGBA()
+	if rt <= bt || rb >= bb {
+		t.Errorf("top %v bottom %v", im.At(10, 2), im.At(10, 57))
+	}
+}
+
 func TestReplayReportsInvalidCapture(t *testing.T) {
 	var dst []byte
 	for _, step := range []Step{Capture(77, &dst), Capture(1, nil), Inspect(1, nil), SetViewport(Viewport{}), Pointer(100, 0, 0)} {

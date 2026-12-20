@@ -11,7 +11,8 @@ type Viewport struct {
 	Keyboard float32    `json:"keyboard"`
 }
 
-// ScrollPosition includes both the logical target and the painted position.
+// Offset is the scroll position. Max is the scroll limit. Viewport and Drawn
+// are the target and current viewport sizes during a layout animation.
 // Each pair uses horizontal then vertical points.
 type ScrollPosition struct {
 	Offset   [2]float32

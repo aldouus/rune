@@ -91,6 +91,7 @@ pub struct NodeProps {
 
     // ── Visual ───────────────────────────────────────────────────────────────
     pub fill: Option<ColorSpec>,
+    pub gradient: Option<[ColorSpec; 2]>,
     pub radius: Option<f32>,
     pub corners: Option<[f32; 4]>,
     pub border_width: Option<f32>,
@@ -216,6 +217,7 @@ pub struct PropsPatch {
     pub absolute: PropChange<[f32; 2]>,
 
     pub fill: PropChange<ColorSpec>,
+    pub gradient: PropChange<[ColorSpec; 2]>,
     pub radius: PropChange<f32>,
     pub corners: PropChange<[f32; 4]>,
     pub border_width: PropChange<f32>,
@@ -353,6 +355,10 @@ pub(crate) fn validate_props(p: &NodeProps, limits: Limits) -> Result<(), PatchE
     check_opt_str(p.label.as_deref(), "label", limits)?;
     check_opt_str(p.test_id.as_deref(), "test_id", limits)?;
     check_color(p.fill.as_ref())?;
+    if let Some([top, bottom]) = &p.gradient {
+        top.to_color()?;
+        bottom.to_color()?;
+    }
     check_color(p.border_color.as_ref())?;
     check_color(p.color.as_ref())?;
     check_color(p.placeholder_color.as_ref())?;
@@ -399,6 +405,10 @@ pub(crate) fn validate_props_patch(p: &PropsPatch, limits: Limits) -> Result<(),
     }
     if let PropChange::Set(size) = p.view_box {
         check_box(size)?;
+    }
+    if let PropChange::Set([top, bottom]) = &p.gradient {
+        top.to_color()?;
+        bottom.to_color()?;
     }
     for (change, what) in [
         (&p.text, "text"),
@@ -522,7 +532,7 @@ pub(crate) fn apply_props_patch(dst: &mut NodeProps, p: &PropsPatch, apply_value
         want_rect disabled);
     apply!(copy: align_items justify cursor scroll text_align max_lines max_len input_mode focusable
         role);
-    apply!(clone: fill border_color text color placeholder placeholder_color caret_color
+    apply!(clone: fill gradient border_color text color placeholder placeholder_color caret_color
         selection_color label test_id);
     apply!(copy: view_box image_fit);
     apply!(clone: spans paths pixels);

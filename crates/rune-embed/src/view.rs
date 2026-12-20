@@ -352,6 +352,11 @@ fn apply_visual_props(mut out: El, props: &NodeProps) -> El {
     if let Some(c) = color(&props.fill) {
         out = out.fill(c);
     }
+    if let Some([top, bottom]) = &props.gradient
+        && let (Ok(top), Ok(bottom)) = (top.to_color(), bottom.to_color())
+    {
+        out = out.gradient(top, bottom);
+    }
     if let Some(corners) = props.corners {
         out = out.corners(corners);
     } else if let Some(r) = props.radius {
@@ -405,7 +410,20 @@ fn apply_event_and_a11y_props(
     if props.on_press {
         out = out.on_press(move |s: &mut EmbedState, tx: &mut rune::Tx| {
             let key = s.node_key_owned(id);
-            s.emit(EmbedEvent::Press { id, key });
+            let mods = tx.mods();
+            if mods == rune::Mods::default() {
+                s.emit(EmbedEvent::Press { id, key });
+            } else {
+                s.emit(EmbedEvent::Pointer {
+                    id,
+                    key,
+                    action: crate::PointerAction::Press,
+                    pointer: crate::PointerData {
+                        mods: mods.into(),
+                        ..Default::default()
+                    },
+                });
+            }
             tx.live_only();
         });
     }

@@ -41,6 +41,28 @@ func TestShortcutsDoNotEchoText(t *testing.T) {
 	}
 }
 
+func TestModifiedPress(t *testing.T) {
+	var presses []Modifiers
+	app := App{Initial: Patch{
+		Create(0, Box, Props{"w_full": true, "h_full": true, "on_press": true}),
+		SetRoot(0),
+	}, OnEvent: func(_ *Host, e Event) error {
+		if e.Type == Error {
+			return errors.New(e.Message)
+		}
+		if e.Type == Press {
+			presses = append(presses, e.Pointer.Mods)
+		}
+		return nil
+	}}
+	mods := Modifiers{Cmd: true, Shift: true}
+	err := Replay(app, HoldModifiers(mods), Pointer(PressPointer, 20, 30),
+		Pointer(ReleasePointer, 20, 30), Settle(), HoldModifiers(Modifiers{}), Click(0), Settle())
+	if err != nil || len(presses) != 2 || presses[0] != mods || presses[1] != (Modifiers{}) {
+		t.Fatalf("presses %v, error %v", presses, err)
+	}
+}
+
 func TestPointerEventsUseLocalCoordinates(t *testing.T) {
 	var start, finish, secondary bool
 	app := App{Initial: Patch{

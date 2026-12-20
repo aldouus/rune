@@ -73,13 +73,25 @@ func stroke(name string, mods Modifiers, up bool) Step {
 		}
 		key := C.CString(name)
 		defer C.free(unsafe.Pointer(key))
-		var mask uint8
-		for i, held := range [...]bool{mods.Cmd, mods.Shift, mods.Alt, mods.Ctrl, mods.Logo} {
-			if held {
-				mask |= 1 << i
-			}
+		return result(C.rune_go_stroke(rt, key, modifierMask(mods), C.bool(up)))
+	}}
+}
+
+func modifierMask(mods Modifiers) C.uint8_t {
+	var mask uint8
+	for i, held := range [...]bool{mods.Cmd, mods.Shift, mods.Alt, mods.Ctrl, mods.Logo} {
+		if held {
+			mask |= 1 << i
 		}
-		return result(C.rune_go_stroke(rt, key, C.uint8_t(mask), C.bool(up)))
+	}
+	return C.uint8_t(mask)
+}
+
+// HoldModifiers changes the modifiers held during subsequent pointer actions.
+// Pass Modifiers{} to release them.
+func HoldModifiers(mods Modifiers) Step {
+	return Step{run: func(rt *C.RuneRuntime) error {
+		return result(C.rune_go_modifiers(rt, modifierMask(mods)))
 	}}
 }
 

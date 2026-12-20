@@ -4,6 +4,27 @@ use super::{Error, NodeId, TestRuntime, checked};
 use rune::{BackGestureEvent, Key, KeyEvent, Mods};
 use std::ffi::{CStr, c_char};
 
+fn modifiers(mask: u8) -> Mods {
+    Mods {
+        cmd: mask & 1 != 0,
+        shift: mask & 2 != 0,
+        alt: mask & 4 != 0,
+        ctrl: mask & 8 != 0,
+        logo: mask & 16 != 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn rune_go_modifiers(rt: *mut TestRuntime, mask: u8) -> Error {
+    checked(|| {
+        // SAFETY: replay has exclusive runtime access on this thread.
+        let runtime = unsafe { &mut *rt };
+        let event = rune::PhysicalInput::Modifiers(modifiers(mask));
+        runtime.physical_key_input_with_modifier(event, None, None, None);
+        Ok(())
+    })
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rune_go_stroke(
     rt: *mut TestRuntime,
@@ -17,13 +38,7 @@ unsafe extern "C" fn rune_go_stroke(
             .to_str()
             .map_err(|e| e.to_string())?;
         let mut key = rune::key_from_dom(name).ok_or_else(|| "Unknown key name".to_owned())?;
-        let mods = Mods {
-            cmd: mask & 1 != 0,
-            shift: mask & 2 != 0,
-            alt: mask & 4 != 0,
-            ctrl: mask & 8 != 0,
-            logo: mask & 16 != 0,
-        };
+        let mods = modifiers(mask);
         if mods.cmd
             && let Key::Text(s) = &key
             && let Some(c) = s.chars().next()

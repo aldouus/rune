@@ -38,6 +38,7 @@ impl Encode for EmbedEvent {
                 pointer,
             } => {
                 let name = match action {
+                    PointerAction::Press => "press",
                     PointerAction::Move => "pointer_move",
                     PointerAction::Drag => "drag",
                     PointerAction::LongPress => "long_press",
@@ -228,10 +229,16 @@ impl Decode for EmbedEvent {
                 key: def(node, "key")?,
                 target: req(node, "target")?,
             }),
-            "press" => Ok(Self::Press {
-                id: req(node, "id")?,
-                key: def(node, "key")?,
-            }),
+            "press" => {
+                let id = req(node, "id")?;
+                let key = def(node, "key")?;
+                match def(node, "pointer")? {
+                    Some(pointer) => Ok(Self::Pointer {
+                        id, key, pointer, action: PointerAction::Press,
+                    }),
+                    None => Ok(Self::Press { id, key }),
+                }
+            }
             "double_press" => Ok(Self::DoublePress {
                 id: req(node, "id")?,
                 key: def(node, "key")?,

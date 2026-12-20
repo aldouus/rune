@@ -24,6 +24,30 @@ where
 }
 
 #[test]
+fn modified_clicks_keep_the_press_tag_and_gradients_validate_both_stops() {
+    let event = EmbedEvent::Pointer {
+        id: NodeId(1),
+        key: None,
+        action: crate::PointerAction::Press,
+        pointer: crate::PointerData {
+            mods: crate::Modifiers { shift: true, ..Default::default() },
+            ..Default::default()
+        },
+    };
+    round_trip(&event);
+    assert!(to_string(&event).unwrap().contains(r#""type":"press""#));
+    let mut props = NodeProps {
+        gradient: Some([ColorSpec::Hex("#aa2211".into()), ColorSpec::Hex("#1122aa".into())]),
+        ..Default::default()
+    };
+    round_trip(&props);
+    let mut stops = props.gradient.take().unwrap();
+    stops[1] = ColorSpec::Hex("bad color".into());
+    let patch = PropsPatch { gradient: PropChange::Set(stops), ..Default::default() };
+    assert!(crate::props::validate_props_patch(&patch, Limits::default()).is_err());
+}
+
+#[test]
 fn content_uses_lossless_pixels_and_bounded_spans() {
     use crate::{ImageFit, PixelBuffer, StrokeCap, TextSpan, VectorPath};
     let pixels = PixelBuffer::new(2, 1, vec![1,2,3,4,5,6,7,8]).unwrap();
