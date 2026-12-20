@@ -236,6 +236,19 @@ Wait for the result on a worker goroutine. Continue the protected action only wh
 Rune presents a system prompt on Android. Hosts without a presenter report `ErrPresenceUnavailable`.
 Call `ResolvePresence(true)` or `ResolvePresence(false)` between two frames to test the result in `Replay`.
 
+### Native notifications
+
+Call `PrepareNotifications()` on the main thread before you launch the app.
+Read the returned channel for notification clicks.
+Call `CheckNotifications()` to read the current permission.
+Use `RequestNotifications(sound)` after the user enables alerts.
+Both functions return a channel with one permission result.
+
+Submit a `Notification` with `PostNotification`. Use a distinct ID for each notification and stable IDs for its actions.
+Keep sensitive data out of the payload. Check each click against current app state before acting.
+Use `RemoveNotification`, `RemoveNotificationGroup`, and `SetBadge` to clear stale alerts.
+Headless runs and `RUNE_NOTIFY=memory` suppress system requests and report `NotificationsUnavailable`.
+
 ## Build for other platforms
 
 Run these commands from the repository root. The scripts build development examples under `target/`.

@@ -22,6 +22,9 @@ char *rune_go_read_secret(const char *, const char *, uintptr_t,
                           void (*)(uintptr_t, unsigned char *, size_t));
 char *rune_go_write_secret(const char *, const char *, const unsigned char *, size_t);
 char *rune_go_delete_secret(const char *, const char *);
+char *rune_go_notifications(void (*)(unsigned char *, size_t, unsigned char *, size_t, unsigned char *, size_t));
+char *rune_go_notify(uint8_t, const char *, uint32_t);
+void rune_go_notify_permission(bool, bool, uintptr_t, void (*)(uintptr_t, uint8_t));
 void rune_go_presence(const RuneHandle *, const char *, bool, uintptr_t,
                       void (*)(uintptr_t, uint8_t));
 char *rune_go_resolve_presence(RuneRuntime *, bool);

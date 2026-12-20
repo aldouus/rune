@@ -1,0 +1,1 @@
+- Native Go apps can request permission, post grouped notifications with actions, handle clicks, remove delivered notifications and update the app badge.

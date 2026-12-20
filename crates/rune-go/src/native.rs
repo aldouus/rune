@@ -6,6 +6,7 @@
 #![allow(unsafe_code)]
 
 mod credentials;
+mod notifications;
 mod presence;
 mod replay;
 mod window;
