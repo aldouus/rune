@@ -323,6 +323,9 @@ It draws the initial frame automatically. Use `Click`, `Type`, `Enter`, and `Fra
 Use `Settle()` before checking a static view. It commits updates from event handlers and finishes motion.
 It reports an error if the handlers keep emitting events after 64 frames.
 Use individual `Frame` steps to inspect motion between commits.
+Use `Await(timeout, ready)` to process events until a background operation finishes.
+Use a thread-safe predicate. The timeout uses wall time and leaves the animation clock unchanged.
+Use `Check(func() error { ... })` to run an assertion between steps.
 
 ```go
 var screen []byte

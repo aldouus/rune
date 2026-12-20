@@ -1,0 +1,1 @@
+- Go replay tests can wait for background operations while processing events and run assertions between steps.

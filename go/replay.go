@@ -9,13 +9,37 @@ import (
 	"errors"
 	"runtime"
 	"strings"
+	"time"
 	"unsafe"
 )
 
 // Step is a headless test action. Replay keeps the runtime on one OS thread.
 type Step struct {
-	run    func(*C.RuneRuntime) error
-	settle bool
+	run     func(*C.RuneRuntime) error
+	settle  bool
+	ready   func() bool
+	timeout time.Duration
+}
+
+// Await pumps the host and drains events until ready reports completion or
+// the wall clock timeout expires. It never advances the animation clock.
+// Synchronize any values that ready shares with background goroutines.
+func Await(timeout time.Duration, ready func() bool) Step {
+	if ready == nil {
+		return Step{}
+	}
+	step := Frame(0)
+	step.ready = ready
+	step.timeout = timeout
+	return step
+}
+
+// Check runs a synchronous assertion on the replay thread between steps.
+func Check(check func() error) Step {
+	if check == nil {
+		return Step{}
+	}
+	return Step{run: func(*C.RuneRuntime) error { return check() }}
 }
 
 func Frame(seconds float64) Step {
@@ -111,8 +135,12 @@ func Replay(a App, steps ...Step) error {
 		if step.run == nil {
 			return errors.New("rune: empty replay step")
 		}
+		var deadline time.Time
+		if step.ready != nil {
+			deadline = time.Now().Add(step.timeout)
+		}
 		for frames := 0; ; frames++ {
-			if frames == 64 {
+			if step.settle && frames == 64 {
 				return errors.New("rune: handlers did not settle in 64 frames")
 			}
 			if err := step.run(rt); err != nil {
@@ -132,6 +160,16 @@ func Replay(a App, steps ...Step) error {
 				default:
 					break drain
 				}
+			}
+			if step.ready != nil {
+				if step.ready() {
+					break
+				}
+				if !time.Now().Before(deadline) {
+					return errors.New("rune: replay timed out waiting for the app")
+				}
+				time.Sleep(time.Millisecond)
+				continue
 			}
 			if !step.settle || !received {
 				break

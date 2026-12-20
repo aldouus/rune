@@ -8,7 +8,30 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 )
+
+func TestAwaitBackgroundUpdate(t *testing.T) {
+	var changed bool
+	a := App{Initial: Patch{Create(0, Col, nil), Create(1, Box, Props{"w": 10, "h": 20}), AppendChild(0, 1), SetRoot(0), WantRects(1)},
+		OnReady: func(h *Host) error {
+			go func() { _ = h.Apply(Patch{PatchProps(1, Props{"w": 50})}) }()
+			return nil
+		},
+		OnEvent: func(_ *Host, e Event) error {
+			if e.Type == LayoutRect && e.Rect[2] == 50 {
+				changed = true
+			}
+			return nil
+		}}
+	stop := errors.New("assertion")
+	if err := Replay(a, Await(time.Second, func() bool { return changed }), Check(func() error { return stop })); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if err := Replay(a, Await(0, func() bool { return false })); err == nil {
+		t.Fatal("a never-ready condition did not time out")
+	}
+}
 
 func TestRetainedTree(t *testing.T) {
 	var events []Event
