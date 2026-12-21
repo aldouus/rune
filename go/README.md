@@ -273,6 +273,8 @@ Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in respo
 Use `Host.RequestPaste()` when a user selects Paste. Wait for the target's focus event first.
 The editor applies the paste to the selection and reports the edit through its normal input event.
 Each headless replay uses a private in-memory clipboard.
+Use `CurrentSystem()` for an About screen. It reports the host OS and, on Android and Apple platforms,
+the release and product model when available. It does not request personal device identifiers.
 Handle delayed clipboard and link failures as `ActionError` events.
 The view remains usable after an action fails. The JSON tree cannot issue native actions.
 
