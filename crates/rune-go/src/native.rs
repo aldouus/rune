@@ -56,9 +56,9 @@ fn checked(f: impl FnOnce() -> Result<(), String>) -> Error {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn rune_go_free_error(error: Error) {
-    // SAFETY: Go returns each non-null checked() error once.
-    drop(unsafe { CString::from_raw(error) });
+unsafe extern "C" fn rune_go_free_string(value: *mut c_char) {
+    // SAFETY: Go returns each non-null CString::into_raw result once.
+    drop(unsafe { CString::from_raw(value) });
 }
 
 // The callback copies a borrowed event and returns immediately. A null event releases
@@ -202,6 +202,18 @@ unsafe extern "C" fn rune_go_load(vm: *mut std::ffi::c_void, start: extern "C" f
     }
     // SAFETY: the Go JNI_OnLoad export passes ART's JavaVM and a process-lifetime entry point.
     unsafe { rune::__android::jni_on_load(vm, || ENTRY.get().unwrap()()) }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+extern "C" fn rune_go_android_dir(cache: bool) -> *mut c_char {
+    let path = if cache {
+        rune::android::cache_dir()
+    } else {
+        rune::android::files_dir()
+    };
+    path.and_then(|p| CString::new(p.as_os_str().as_encoded_bytes()).ok())
+        .map_or(ptr::null_mut(), CString::into_raw)
 }
 
 // Exercise the same AppHandle, queue and callbacks without a platform event loop.

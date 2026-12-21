@@ -378,6 +378,8 @@ adb shell am start -n dev.rune.gocounter/dev.rune.RuneActivity
 
 The [Go entry point](example/main_android.go) registers Rune's JNI methods from `JNI_OnLoad`.
 RuneActivity creates the Android surface and manages its lifecycle.
+In the factory you pass to `AndroidLoad`, use `AndroidFilesDir()` for private files and `AndroidCacheDir()` for temporary files.
+Before RuneView binds the host, these functions return an empty string.
 The packaging script uses a local debug key. Use your own application ID and signing key for distribution.
 
 ## Test the app

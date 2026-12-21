@@ -38,12 +38,13 @@ char *rune_go_resolve_save(RuneRuntime *, const char *);
 char *rune_go_resolve_picker(RuneRuntime *, const char *, const char *, const unsigned char *, size_t);
 char *rune_go_resolve_folder(RuneRuntime *, const char *);
 char *rune_go_dispatch(const RuneHandle *, const unsigned char *, size_t);
-void rune_go_free_error(char *);
+void rune_go_free_string(char *);
 void rune_go_release(RuneHandle *);
 void rune_go_cancel(RuneWindow *);
 char *rune_go_run(RuneWindow *);
 char *rune_go_view(RuneWindow *, void **);
 int32_t rune_go_load(void *, void (*)(void));
+char *rune_go_android_dir(bool);
 
 char *rune_go_headless(RuneWindow *, float, float, RuneRuntime **);
 char *rune_go_frame(RuneRuntime *, double);

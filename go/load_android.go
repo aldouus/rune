@@ -14,6 +14,22 @@ import (
 
 var androidApp func() App
 
+// AndroidFilesDir returns the activity's private files directory. It is
+// empty until RuneView binds the Android host, before makeApp runs.
+func AndroidFilesDir() string { return androidDir(false) }
+
+// AndroidCacheDir returns the directory for data Android can evict.
+func AndroidCacheDir() string { return androidDir(true) }
+
+func androidDir(cache bool) string {
+	path := C.rune_go_android_dir(C.bool(cache))
+	if path == nil {
+		return ""
+	}
+	defer C.rune_go_free_string(path)
+	return C.GoString(path)
+}
+
 // AndroidLoad registers RuneActivity's JNI bindings. Call it once from
 // JNI_OnLoad. Rune calls makeApp on the Android UI thread for each new host.
 func AndroidLoad(vm unsafe.Pointer, makeApp func() App) int32 {

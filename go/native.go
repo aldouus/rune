@@ -43,7 +43,7 @@ func result(message *C.char) error {
 	if message == nil {
 		return nil
 	}
-	defer C.rune_go_free_error(message)
+	defer C.rune_go_free_string(message)
 	return errors.New(C.GoString(message))
 }
 
