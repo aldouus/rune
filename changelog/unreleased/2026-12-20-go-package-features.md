@@ -1,0 +1,1 @@
+- Go builds enable native desktop file dialogs. Use `--no-default-features` to omit the extra engine features from a native package.

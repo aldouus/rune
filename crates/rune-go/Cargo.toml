@@ -8,9 +8,21 @@ publish = false
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+default = ["rune/default"]
+
 [dependencies]
-rune = { workspace = true, default-features = true }
+# Native apps can opt out of the full development toolkit while retaining
+# the complete Go API, including Replay, text editing, accessibility and voice.
+rune = { workspace = true, features = [
+    "aat", "accessibility", "app-drag", "autohint", "cpu-boot", "embedded-fonts",
+    "gif", "headless", "jpeg", "json", "layer-effects", "media", "metal-backend", "partial-damage",
+    "png", "retained-paint", "spellcheck", "svg-raster", "tt-hinting", "webp", "wgsl-compiler",
+] }
 rune-embed = { workspace = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+rune = { workspace = true, features = ["native-file-dialog"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rune-json = { workspace = true }

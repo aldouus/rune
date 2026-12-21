@@ -36,6 +36,20 @@ Use `-tags rune_custom` with `CGO_LDFLAGS="-L<directory>"` for a separate target
 After a Rust change, rebuild the archive and use `go run -a` or `go build -a` once.
 Go cannot detect changes inside an external archive.
 
+For a smaller native package, build the Go binding without Rune's default feature set.
+The binding keeps text editing, accessibility, native pickers, vector images, voice, and headless replay.
+This example enables the standard menus on macOS.
+
+```sh
+cargo build --locked -p rune-go --no-default-features --features rune/macos-standard-menus --profile release-lean
+cd go
+CGO_LDFLAGS="-L$PWD/../target/release-lean" go build -a -tags rune_custom -trimpath -ldflags="-s -w" -o counter ./example
+```
+
+Omit `--features rune/macos-standard-menus` on other platforms.
+The `release-lean` profile optimizes for size and aborts the process on a Rust panic.
+Use `--release` and link `target/release` to retain panic unwinding.
+
 ## Create an app
 
 Use a local module replacement for this checkout. Run these commands in a separate Go module.
