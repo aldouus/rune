@@ -1,0 +1,1 @@
+- Go packages built without default features use precompiled Metal and Vulkan shaders on Apple platforms and Android.

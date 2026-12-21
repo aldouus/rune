@@ -17,9 +17,13 @@ default = ["rune/default"]
 rune = { workspace = true, features = [
     "aat", "accessibility", "app-drag", "autohint", "cpu-boot", "embedded-fonts",
     "gif", "headless", "jpeg", "json", "layer-effects", "media", "metal-backend", "partial-damage",
-    "png", "retained-paint", "spellcheck", "svg-raster", "tt-hinting", "webp", "wgsl-compiler",
+    "png", "retained-paint", "spellcheck", "svg-raster", "tt-hinting", "webp",
 ] }
 rune-embed = { workspace = true }
+
+# Lean builds for Apple and Android use precompiled shader archives.
+[target.'cfg(not(any(target_vendor = "apple", target_os = "android")))'.dependencies]
+rune = { workspace = true, features = ["wgsl-compiler"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 rune = { workspace = true, features = ["native-file-dialog"] }

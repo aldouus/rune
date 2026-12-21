@@ -48,6 +48,8 @@ CGO_LDFLAGS="-L$PWD/../target/release-lean" go build -a -tags rune_custom -trimp
 
 Omit `--features rune/macos-standard-menus` on other platforms.
 The `release-lean` profile optimizes for size and aborts the process on a Rust panic.
+With default features disabled, Apple and Android builds use precompiled shaders.
+Include `rune/wgsl-compiler` for runtime compilation on Android or `rune/metal-wgsl-compiler` on Apple platforms.
 Use `--release` and link `target/release` to retain panic unwinding.
 
 ## Create an app
