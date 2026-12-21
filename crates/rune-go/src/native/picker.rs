@@ -1,4 +1,4 @@
-//! One-shot document and photo selection. Never read a provider on the UI thread.
+//! One-shot document, photo and folder selection. Never read a provider on the UI thread.
 use super::{EmbedHandle, EmbedState, Error, TestRuntime, checked};
 use rune::{FileDialogOptions, FileHandle, PhotoPickerOptions};
 use std::ffi::{CStr, CString, c_char};
@@ -70,6 +70,15 @@ impl Reply {
             );
         }
     }
+
+    fn folder(mut self, path: std::path::PathBuf) {
+        let Some(path) = path.to_str().and_then(|s| CString::new(s).ok()) else {
+            return self.finish(2);
+        };
+        if let Some(send) = self.send.take() {
+            send(self.token, 0, path.as_ptr(), ptr::null(), ptr::null(), 0);
+        }
+    }
 }
 
 impl Drop for Reply {
@@ -83,7 +92,7 @@ impl Drop for Reply {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rune_go_pick(
     handle: *const EmbedHandle,
-    photos: bool,
+    kind: u8,
     limit: usize,
     token: usize,
     send: SendFile,
@@ -98,11 +107,20 @@ unsafe extern "C" fn rune_go_pick(
         if !host.is_mounted() {
             return;
         }
-        if limit == 0 || limit > i32::MAX as usize {
+        if kind != 2 && (limit == 0 || limit > i32::MAX as usize) {
             return reply.finish(3);
         }
         host.app_handle().update_if(move |_, tx| {
-            if photos {
+            if kind == 2 {
+                tx.open_folder(
+                    FileDialogOptions::default(),
+                    move |_: &mut EmbedState, result, _| match result {
+                        Ok(Some(path)) => reply.folder(path),
+                        Ok(None) => reply.finish(1),
+                        Err(_) => reply.finish(2),
+                    },
+                );
+            } else if kind == 1 {
                 tx.pick_photos(
                     PhotoPickerOptions::new(),
                     move |_: &mut EmbedState, result, _| {
@@ -123,6 +141,27 @@ unsafe extern "C" fn rune_go_pick(
             false
         });
     })));
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn rune_go_resolve_folder(rt: *mut TestRuntime, path: *const c_char) -> Error {
+    checked(|| {
+        let chosen = if path.is_null() {
+            None
+        } else {
+            // SAFETY: the caller lends one NUL-terminated path for this call.
+            let name = unsafe { CStr::from_ptr(path) }
+                .to_str()
+                .map_err(|e| e.to_string())?;
+            Some(std::path::PathBuf::from(name))
+        };
+        // SAFETY: only the active replay owns its runtime.
+        let rt = unsafe { &mut *rt };
+        if !matches!(rt.file_dialog(), Some((rune::FileDialogKind::Folder, _))) {
+            return Err("No folder picker is open".into());
+        }
+        rt.resolve_file_dialog(chosen).map_err(|e| e.to_string())
+    })
 }
 
 #[unsafe(no_mangle)]

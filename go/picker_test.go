@@ -59,6 +59,31 @@ func TestPick(t *testing.T) {
 	}
 }
 
+func TestPickFolder(t *testing.T) {
+	for _, path := range []string{"", "/a test/在这里"} {
+		var done <-chan PickedFolder
+		window := App{Initial: Patch{Create(1, Col, nil), SetRoot(1)}, OnReady: func(h *Host) error {
+			done = h.PickFolder()
+			return nil
+		}}
+		if err := Replay(window, Frame(0), ResolveFolder(path), Settle()); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case result := <-done:
+			var want error
+			if path == "" {
+				want = ErrPickerCancelled
+			}
+			if result.Path != path || !errors.Is(result.Err, want) {
+				t.Fatal(result)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("folder result lost")
+		}
+	}
+}
+
 func TestCloseWithPicker(t *testing.T) {
 	var done <-chan PickedFile
 	window := App{Initial: Patch{Create(1, Col, nil), SetRoot(1)}, OnReady: func(h *Host) error {

@@ -73,8 +73,8 @@ func (a App) prepare() (*nativeApp, error) {
 		return nil, err
 	}
 	n := &nativeApp{window, handle, h}
-	h.picker = func(photos bool, limit int, token uintptr) {
-		startPicker(handle, photos, limit, token)
+	h.picker = func(kind uint8, limit int, token uintptr) {
+		startPicker(handle, kind, limit, token)
 	}
 	h.presence = func(reason string, fallback bool, done chan error) {
 		startPresence(handle, reason, fallback, done)

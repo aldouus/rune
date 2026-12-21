@@ -93,7 +93,7 @@ type session struct {
 	dispatch func([]byte) error
 	native   func(uint8, string) error
 	presence func(string, bool, chan error)
-	picker   func(bool, int, uintptr)
+	picker   func(uint8, int, uintptr)
 	events   chan []byte
 	overflow chan struct{}
 	done     chan struct{}

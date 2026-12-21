@@ -5,8 +5,8 @@ package rune
 /*
 #include "bridge.h"
 extern void runeGoFile(uintptr_t, uint8_t, char *, char *, unsigned char *, size_t);
-static inline void pickFile(const RuneHandle *h, bool photos, size_t limit, uintptr_t token) {
-    rune_go_pick(h, photos, limit, token, runeGoFile);
+static inline void pickFile(const RuneHandle *h, uint8_t kind, size_t limit, uintptr_t token) {
+    rune_go_pick(h, kind, limit, token, runeGoFile);
 }
 */
 import "C"
@@ -36,15 +36,34 @@ type PickedFile struct {
 // limit applies even to streams with no known length. A worker reads the
 // selection. The channel delivers exactly one result.
 func (h *Host) PickFile(maxBytes int) <-chan PickedFile {
-	return h.pickOne(false, maxBytes)
+	return h.pickOne(0, maxBytes)
 }
 
 // PickPhoto uses the system photo library on iOS and Android.
 func (h *Host) PickPhoto(maxBytes int) <-chan PickedFile {
-	return h.pickOne(true, maxBytes)
+	return h.pickOne(1, maxBytes)
 }
 
-func (h *Host) pickOne(photos bool, limit int) <-chan PickedFile {
+type PickedFolder struct {
+	Path string
+	Err  error
+}
+
+// PickFolder asks the user to choose an existing directory on a native
+// desktop host. An app may need a bookmark to retain access across launches.
+func (h *Host) PickFolder() <-chan PickedFolder {
+	done := make(chan PickedFolder, 1)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.picker == nil {
+		done <- PickedFolder{Err: ErrClosed}
+	} else {
+		h.picker(2, 0, uintptr(cgo.NewHandle(done)))
+	}
+	return done
+}
+
+func (h *Host) pickOne(kind uint8, limit int) <-chan PickedFile {
 	done := make(chan PickedFile, 1)
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -54,19 +73,30 @@ func (h *Host) pickOne(photos bool, limit int) <-chan PickedFile {
 	case limit < 1 || limit > 1<<31-1:
 		done <- PickedFile{Err: ErrFileTooLarge}
 	default:
-		h.picker(photos, limit, uintptr(cgo.NewHandle(done)))
+		h.picker(kind, limit, uintptr(cgo.NewHandle(done)))
 	}
 	return done
 }
 
-func startPicker(handle *C.RuneHandle, photos bool, limit int, token uintptr) {
-	C.pickFile(handle, C.bool(photos), C.size_t(limit), C.uintptr_t(token))
+func startPicker(handle *C.RuneHandle, kind uint8, limit int, token uintptr) {
+	C.pickFile(handle, C.uint8_t(kind), C.size_t(limit), C.uintptr_t(token))
 }
 
 //export runeGoFile
 func runeGoFile(token C.uintptr_t, status C.uint8_t, name, mime *C.char, data *C.uchar, size C.size_t) {
 	id := cgo.Handle(token)
 	defer id.Delete()
+	if folder, ok := id.Value().(chan PickedFolder); ok {
+		switch status {
+		case 0:
+			folder <- PickedFolder{Path: C.GoString(name)}
+		case 1:
+			folder <- PickedFolder{Err: ErrPickerCancelled}
+		default:
+			folder <- PickedFolder{Err: ErrPickerFailed}
+		}
+		return
+	}
 	var file PickedFile
 	switch status {
 	case 0:
@@ -79,6 +109,21 @@ func runeGoFile(token C.uintptr_t, status C.uint8_t, name, mime *C.char, data *C
 		file.Err = ErrPickerFailed
 	}
 	id.Value().(chan PickedFile) <- file
+}
+
+// ResolveFolder answers a folder picker in Replay. An empty path cancels.
+func ResolveFolder(path string) Step {
+	return Step{run: func(rt *C.RuneRuntime) error {
+		if path == "" {
+			return result(C.rune_go_resolve_folder(rt, nil))
+		}
+		if strings.ContainsRune(path, 0) {
+			return ErrPickerFailed
+		}
+		s := C.CString(path)
+		defer C.free(unsafe.Pointer(s))
+		return result(C.rune_go_resolve_folder(rt, s))
+	}}
 }
 
 // ResolvePicker supplies a pathless in-memory file in Replay. Pass nil

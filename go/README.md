@@ -250,6 +250,7 @@ A cancelled dialog returns `ErrPickerCancelled`. A stream that exceeds the limit
 The provider supplies the file name and MIME type. Validate both before use.
 In a native replay, pass `ResolvePicker(&PickedFile{Name: "example.txt", Data: []byte("test")})` to simulate selection.
 Pass `ResolvePicker(nil)` to cancel.
+On desktop, `h.PickFolder()` returns a directory path. Use `ResolveFolder(path)` in tests, with an empty path for cancellation.
 
 ### Store credentials and verify the user
 

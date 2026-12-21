@@ -1,0 +1,1 @@
+- Go desktop apps can request a folder through the native picker. Replay can supply a path or cancel the request.
