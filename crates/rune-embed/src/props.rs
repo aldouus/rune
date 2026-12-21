@@ -2,6 +2,7 @@
 //! finite-float sanitization / patch-application helpers.
 
 use crate::content::{ImageFit, PixelBuffer, TextSpan, VectorPath, validate_paths, validate_spans};
+use crate::input::DragAxis;
 use crate::motion::{ShadowSpec, TransitionSpec, validate_spring};
 use crate::types::{
     ClipMode, ColorSpec, CursorKind, InputModeKind, ItemsAlign, Justify, Limits, PatchError,
@@ -161,6 +162,7 @@ pub struct NodeProps {
     pub shortcuts: Option<Vec<String>>,
     pub on_pointer_move: bool,
     pub on_drag: bool,
+    pub drag_axis: Option<DragAxis>,
     pub on_long_press: bool,
     pub on_secondary_press: bool,
     pub on_back: bool,
@@ -282,6 +284,7 @@ pub struct PropsPatch {
     pub shortcuts: PropChange<Vec<String>>,
     pub on_pointer_move: Option<bool>,
     pub on_drag: Option<bool>,
+    pub drag_axis: PropChange<DragAxis>,
     pub on_long_press: Option<bool>,
     pub on_secondary_press: Option<bool>,
     pub on_back: Option<bool>,
@@ -536,7 +539,7 @@ pub(crate) fn apply_props_patch(dst: &mut NodeProps, p: &PropsPatch, apply_value
         role);
     apply!(clone: fill gradient border_color text color placeholder placeholder_color caret_color
         selection_color label test_id);
-    apply!(copy: view_box image_fit);
+    apply!(copy: view_box image_fit drag_axis);
     apply!(clone: spans paths pixels);
     apply!(bool: on_scroll on_viewport);
     apply!(f32: virtual_row_height);

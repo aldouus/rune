@@ -247,6 +247,9 @@ Use `on_key` to observe other keys. Rune skips ordinary key reports while a text
 
 - Set `on_secondary_press`, `on_long_press`, `on_pointer_move`, or `on_drag` to receive `Pointer` data.
   Drag events include the phase, distance from the press, and velocity.
+  Set `drag_axis` to `"horizontal"` or `"vertical"` to claim a drag along that axis.
+  Taps still reach child controls. A perpendicular finger movement can scroll the parent.
+  Only commit a change on `End`. Restore the previous value on `Cancel`.
 - Set `modal` to contain focus and receive `Dismiss` when the user clicks outside the node or presses Escape.
 - Set `window_drag` on a region that moves a desktop window. Use `checked` or `selected` for accessibility state.
 - Set `on_back` on the root to handle system back gestures. Only commit navigation when `Gesture.Phase == ui.End`.

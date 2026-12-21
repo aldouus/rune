@@ -1,0 +1,1 @@
+- Embedded apps can claim horizontal or vertical drags while preserving taps and scrolling on the other axis.

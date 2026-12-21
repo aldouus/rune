@@ -20,6 +20,10 @@ pub(super) fn bind(mut out: El, id: NodeId, p: &NodeProps) -> El {
         out = out.on_drag(move |s: &mut EmbedState, d, tx| {
             s.pointer(id, PointerAction::Drag, PointerData::drag(d), tx);
         });
+        if let Some(axis) = p.drag_axis {
+            let horizontal = axis == crate::DragAxis::Horizontal;
+            out = out.touch_drag_axis(horizontal).claims_drag_axis(horizontal);
+        }
     }
     if p.on_long_press {
         out = out.on_long_press(move |s: &mut EmbedState, point, tx| {

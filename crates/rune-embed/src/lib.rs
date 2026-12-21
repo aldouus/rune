@@ -65,6 +65,7 @@ pub use host::embed_spec;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use host::mount_canvas;
 pub use input::BackData;
+pub use input::DragAxis;
 pub use input::GesturePhase;
 pub use input::KeyData;
 pub use input::Modifiers;

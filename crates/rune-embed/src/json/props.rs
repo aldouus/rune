@@ -1,6 +1,6 @@
 //! `rune-json` codec implementations for [`PropChange`], [`NodeProps`], and [`PropsPatch`].
 
-use crate::input::{BackData, GesturePhase, KeyData, Modifiers, PointerData};
+use crate::input::{BackData, DragAxis, GesturePhase, KeyData, Modifiers, PointerData};
 use crate::motion::{ShadowSpec, TransitionSpec};
 use crate::{ScrollPosition, Viewport};
 use rune::{Edge, Spring};
@@ -314,6 +314,7 @@ impl_default_struct_json!(
         shortcuts: Option<Vec<String>>,
         on_pointer_move: bool,
         on_drag: bool,
+        drag_axis: Option<DragAxis>,
         on_long_press: bool,
         on_secondary_press: bool,
         on_back: bool,
@@ -426,6 +427,7 @@ impl_props_patch_json!([
     shortcuts: PropChange<Vec<String>> => PropChange::is_keep,
     on_pointer_move: Option<bool> => Option::is_none,
     on_drag: Option<bool> => Option::is_none,
+    drag_axis: PropChange<DragAxis> => PropChange::is_keep,
     on_long_press: Option<bool> => Option::is_none,
     on_secondary_press: Option<bool> => Option::is_none,
     on_back: Option<bool> => Option::is_none,

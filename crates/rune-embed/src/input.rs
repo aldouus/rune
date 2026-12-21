@@ -56,6 +56,12 @@ pub enum GesturePhase {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragAxis {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerAction {
     /// A primary press with modifiers. Ordinary presses use EmbedEvent::Press.
     Press,

@@ -143,6 +143,44 @@ func TestTouchHoldSuppressesPress(t *testing.T) {
 	}
 }
 
+func TestDragAxisInScroll(t *testing.T) {
+	var taps, drags int
+	var dy float32
+	app := App{Options: Options{Width: 240, Height: 180}, Initial: Patch{
+		Create(1, Col, Props{"w_full": true, "h_full": true, "scroll": "vertical", "on_scroll": true}),
+		Create(2, Col, Props{"w_full": true, "h": 140, "on_drag": true, "drag_axis": "horizontal"}),
+		Create(3, Box, Props{"w_full": true, "h": 140, "on_press": true}),
+		Create(4, Box, Props{"w_full": true, "h": 900}),
+		AppendChild(2, 3), SetChildren(1, 2, 4), SetRoot(1),
+	}, OnEvent: func(_ *Host, e Event) error {
+		switch e.Type {
+		case Error:
+			return errors.New(e.Message)
+		case Scroll:
+			dy = max(dy, e.Position.Offset[1])
+		case Press:
+			if e.ID == 3 {
+				taps++
+			}
+		case Drag:
+			if e.ID == 2 && e.Pointer.Phase == End && e.Pointer.Delta[0] < -50 {
+				drags++
+			}
+		}
+		return nil
+	}}
+	err := Replay(app, Settle(),
+		Touch(1, Start, 150, 100, 0), Touch(1, End, 150, 100, .05), Settle(),
+		Touch(2, Start, 150, 100, 1), Touch(2, Move, 120, 99, 1.05), Touch(2, Move, 50, 94, 1.10), Touch(2, End, 50, 94, 1.15), Settle(),
+		Touch(3, Start, 150, 100, 2), Touch(3, Move, 140, 73, 2.05), Touch(3, Move, 135, 18, 2.10), Touch(3, End, 135, 18, 2.15), Settle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taps != 1 || drags != 1 || dy < 35 {
+		t.Fatalf("taps=%d horizontal=%d scroll=%f", taps, drags, dy)
+	}
+}
+
 func TestDismissModal(t *testing.T) {
 	var dismissed, behind bool
 	app := App{Initial: Patch{

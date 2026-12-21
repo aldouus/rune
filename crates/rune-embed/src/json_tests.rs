@@ -114,6 +114,7 @@ fn input_events_keep_node_identity_and_modifiers() {
         on_key: true,
         modal: true,
         on_drag: true,
+        drag_axis: Some(crate::DragAxis::Vertical),
         shortcuts: Some(vec!["mod+enter".to_owned()]),
         ..Default::default()
     });
