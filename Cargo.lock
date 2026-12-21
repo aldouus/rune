@@ -1667,6 +1667,7 @@ version = "0.0.1"
 dependencies = [
  "rune",
  "rune-embed",
+ "rune-host",
  "rune-json",
  "rune-notify",
 ]

@@ -222,6 +222,22 @@ Offsets use logical points. Use `scale` for uniform scaling and `rotate` for rot
 The spring duration uses seconds. Set bounce between -1 and 1, excluding the endpoints.
 Rune handles intermediate frames and reduced motion. The Go app sends only the target.
 
+### Register native menu commands
+
+Set `App.Menu` before launch. Each item needs a unique ID and a title.
+Use a top-level menu such as `File` or `View`. An empty menu name targets the application menu.
+
+```go
+app.Menu = []rune.MenuItem{
+    {ID: "new", Menu: "File", Title: "New", Shortcut: "mod+n"},
+    {ID: "settings", Title: "Settings…", Shortcut: "mod+,"},
+}
+```
+
+Handle `rune.MenuCommand` in `OnEvent`. The event's `Target` contains the ID.
+Rune installs these commands on supported native menu bars. Keep an in-window action for hosts without a menu bar.
+To test a command in Replay, use `rune.ChooseMenu("new")` followed by `rune.Settle()`.
+
 ### Handle shortcuts, gestures, and window changes
 
 Set `shortcuts` to a list of chords such as `[]string{"mod+k", "mod+enter"}`.

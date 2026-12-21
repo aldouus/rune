@@ -24,6 +24,7 @@ type EventType string
 
 const (
 	Press           EventType = "press"
+	MenuCommand     EventType = "menu_command"
 	Link            EventType = "link"
 	DoublePress     EventType = "double_press"
 	Input           EventType = "input"
@@ -71,11 +72,23 @@ type Event struct {
 	Target           string
 }
 
+// MenuItem registers a native command at startup. Menu names a top-level
+// menu, or the application menu when empty. ID is unique within the app.
+// Shortcut accepts Rune accelerators such as "mod+shift+p".
+type MenuItem struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Menu     string `json:"menu,omitempty"`
+	Shortcut string `json:"shortcut,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
+}
+
 // App submits Initial once. OnReady can launch workers after Rune's first frame.
 // OnReady and OnEvent run serially outside Rune's UI callbacks.
 // An error from either handler ends the session.
 type App struct {
 	Options Options
+	Menu    []MenuItem
 	Initial Patch
 	OnReady func(*Host) error
 	OnEvent func(*Host, Event) error

@@ -6,6 +6,7 @@
 #![allow(unsafe_code)]
 
 mod credentials;
+mod menu;
 mod notifications;
 mod picker;
 mod presence;
@@ -22,9 +23,26 @@ use rune::{App, Env, Key, KeyEvent, Mods, Runtime};
 use rune_embed::{
     EmbedHandle, EmbedOptions, EmbedState, NodeId, build_app, encode_event_json, parse_command_json,
 };
+use rune_host::app::shell_hooks::MenuGuard;
 
 type Window = App<EmbedState>;
-type TestRuntime = Runtime<EmbedState>;
+struct TestRuntime {
+    menu: MenuGuard,
+    runtime: Runtime<EmbedState>,
+}
+
+impl std::ops::Deref for TestRuntime {
+    type Target = Runtime<EmbedState>;
+    fn deref(&self) -> &Self::Target {
+        &self.runtime
+    }
+}
+
+impl std::ops::DerefMut for TestRuntime {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.runtime
+    }
+}
 type Error = *mut c_char;
 
 fn checked(f: impl FnOnce() -> Result<(), String>) -> Error {
@@ -66,8 +84,9 @@ impl Drop for Sink {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn rune_go_new(
+unsafe extern "C" fn rune_go_new_with_menu(
     title: *const c_char,
+    menu: *const c_char,
     opts: window::Options,
     token: usize,
     send: extern "C" fn(usize, *const u8, usize),
@@ -86,6 +105,15 @@ unsafe extern "C" fn rune_go_new(
             .fit_content_height(opts.fit);
         let (app, host) = build_app(options);
         let app = opts.apply(app)?;
+        let app = if menu.is_null() {
+            app
+        } else {
+            // SAFETY: Go lends the nul-terminated menu description for this call.
+            let json = unsafe { CStr::from_ptr(menu) }
+                .to_str()
+                .map_err(|e| e.to_string())?;
+            menu::install(app, &sink, json)?
+        };
         if !title.is_empty() {
             let title = title.to_owned();
             host.app_handle().update_if(move |_, tx| {
@@ -187,7 +215,10 @@ unsafe extern "C" fn rune_go_headless(
     checked(|| {
         // SAFETY: the creating thread consumes the app and supplies a writable runtime slot.
         let app = unsafe { Box::from_raw(window) };
-        let rt = app.headless_runtime_with_on_ready((width, height), Env::default());
+        let mut menu = MenuGuard::attach(&app.shared, true);
+        menu.drain();
+        let runtime = app.headless_runtime_with_on_ready((width, height), Env::default());
+        let rt = TestRuntime { menu, runtime };
         // SAFETY: the caller owns this slot and will release the runtime on the same thread.
         unsafe { *out = Box::into_raw(Box::new(rt)) };
         Ok(())
@@ -212,7 +243,9 @@ unsafe extern "C" fn rune_go_click(rt: *mut TestRuntime, id: u32) -> Error {
         // Use its clipped hit point with the same scroll policy as Settle.
         runtime.core_mut().settle_reveal();
         runtime.frame(1. / 60.);
-        let (x, y) = runtime.core().find_click_point(&NodeId(id).element_key())
+        let (x, y) = runtime
+            .core()
+            .find_click_point(&NodeId(id).element_key())
             .map_err(|e| e.to_string())?;
         runtime.pointer_move(x, y);
         runtime.pointer_down(x, y);

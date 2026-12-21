@@ -45,6 +45,19 @@ func Check(check func() error) Step {
 func Frame(seconds float64) Step {
 	return Step{run: func(rt *C.RuneRuntime) error { return result(C.rune_go_frame(rt, C.double(seconds))) }}
 }
+
+// ChooseMenu triggers a registered command by ID or unique title. Frame
+// or Settle then runs its callback through Rune's normal dispatch queue.
+func ChooseMenu(id string) Step {
+	return Step{run: func(rt *C.RuneRuntime) error {
+		if id == "" || strings.ContainsRune(id, 0) {
+			return errors.New("rune: invalid menu command")
+		}
+		key := C.CString(id)
+		defer C.free(unsafe.Pointer(key))
+		return result(C.rune_go_menu_command(rt, key))
+	}}
+}
 func Click(id ID) Step {
 	return Step{run: func(rt *C.RuneRuntime) error { return result(C.rune_go_click(rt, C.uint32_t(id))) }}
 }

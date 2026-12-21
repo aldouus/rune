@@ -15,8 +15,9 @@ typedef struct {
     float width, height, min_width, min_height, titlebar;
     bool transparent, fit, disable_font_smoothing;
 } RuneWindowOptions;
-char *rune_go_new(const char *, RuneWindowOptions, uintptr_t,
+char *rune_go_new_with_menu(const char *, const char *, RuneWindowOptions, uintptr_t,
                   void (*)(uintptr_t, unsigned char *, size_t), RuneWindow **, RuneHandle **);
+char *rune_go_menu_command(RuneRuntime *, const char *);
 char *rune_go_window(const RuneHandle *, uint8_t, const char *);
 bool rune_go_persistent_credentials(void);
 char *rune_go_read_secret(const char *, const char *, uintptr_t,

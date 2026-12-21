@@ -10,14 +10,15 @@ package rune
 #cgo linux,!android LDFLAGS: -lutil -lrt -lpthread -lm -ldl
 #cgo windows LDFLAGS: -static -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization
 #include "bridge.h"
-static inline char *startRune(const char *title, RuneWindowOptions options,
+static inline char *startRune(const char *title, const char *menu, RuneWindowOptions options,
                               uintptr_t token, RuneWindow **window, RuneHandle **host) {
-    return rune_go_new(title, options, token, runeGoEvent, window, host);
+    return rune_go_new_with_menu(title, menu, options, token, runeGoEvent, window, host);
 }
 */
 import "C"
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"runtime"
@@ -59,6 +60,15 @@ func (a App) prepare() (*nativeApp, error) {
 	}
 	title := C.CString(o.Title)
 	defer C.free(unsafe.Pointer(title))
+	var menu *C.char
+	if len(a.Menu) > 0 {
+		items, err := json.Marshal(a.Menu)
+		if err != nil {
+			return nil, err
+		}
+		menu = C.CString(string(items))
+		defer C.free(unsafe.Pointer(menu))
+	}
 	h := newHost()
 	var window *C.RuneWindow
 	var handle *C.RuneHandle
@@ -68,7 +78,7 @@ func (a App) prepare() (*nativeApp, error) {
 		titlebar: C.float(o.TitlebarHeight), transparent: C.bool(o.Transparent),
 		fit: C.bool(o.FitContentHeight), disable_font_smoothing: C.bool(o.DisableFontSmoothing),
 	}
-	err := result(C.startRune(title, options, C.uintptr_t(cgo.NewHandle(h)), &window, &handle))
+	err := result(C.startRune(title, menu, options, C.uintptr_t(cgo.NewHandle(h)), &window, &handle))
 	if err != nil {
 		return nil, err
 	}
