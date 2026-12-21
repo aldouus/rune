@@ -206,6 +206,13 @@ impl EmbedState {
         self.store.node_key(id).map(str::to_owned)
     }
 
+    /// Reports a recoverable failure outside the patch stream.
+    pub fn report_action_error(&self, message: impl Into<String>) {
+        self.emit(EmbedEvent::ActionError {
+            message: message.into(),
+        });
+    }
+
     /// Sends an error from a host extension to the event listener.
     pub fn report_error(&self, message: impl Into<String>) {
         self.emit(EmbedEvent::Error {

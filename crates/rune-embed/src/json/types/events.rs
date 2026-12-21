@@ -134,6 +134,9 @@ impl Encode for EmbedEvent {
                 obj.field("scale", scale)?;
                 obj.end();
             }
+            Self::ActionError { message } => {
+                return encode_tagged!(w, "type" => "action_error", "message" => message);
+            }
             Self::Error { message } => {
                 return encode_tagged!(w, "type" => "error", "message" => message);
             }
@@ -168,6 +171,7 @@ impl Decode for EmbedEvent {
             "focus",
             "hover",
             "layout_rect",
+            "action_error",
             "error",
             "unmounted",
         ];
@@ -272,6 +276,9 @@ impl Decode for EmbedEvent {
                 key: def(node, "key")?,
                 rect: req(node, "rect")?,
                 scale: req(node, "scale")?,
+            }),
+            "action_error" => Ok(Self::ActionError {
+                message: req(node, "message")?,
             }),
             "error" => Ok(Self::Error {
                 message: req(node, "message")?,

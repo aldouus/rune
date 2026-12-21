@@ -303,6 +303,7 @@ fn tree_ops_events_and_commands_round_trip() {
         EmbedEvent::Focus { id: NodeId(1), key: None, focused: true },
         EmbedEvent::Hover { id: NodeId(1), key: Some("h".into()), hovered: false },
         EmbedEvent::LayoutRect { id: NodeId(1), key: None, rect: [0.0, 1.0, 2.0, 3.0], scale: 2.0 },
+        EmbedEvent::ActionError { message: "link refused".into() },
         EmbedEvent::Error { message: "boom".into() },
         EmbedEvent::Unmounted,
     ] {

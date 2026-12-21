@@ -45,6 +45,7 @@ const (
 	Visibility      EventType = "visibility"
 	Network         EventType = "network"
 	OpenURL         EventType = "open_url"
+	ActionError     EventType = "action_error"
 	Error           EventType = "error"
 	Unmounted       EventType = "unmounted"
 )

@@ -440,6 +440,10 @@ pub enum EmbedEvent {
     Error {
         message: String,
     },
+    /// A native host action failed. The retained tree is still in sync.
+    ActionError {
+        message: String,
+    },
     /// Emitted once when the handle is unmounted or its host window quits.
     Unmounted,
 }

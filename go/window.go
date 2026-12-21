@@ -53,9 +53,9 @@ func (h *Host) SetColorScheme(scheme ColorScheme) error { return h.platform(1, s
 // Haptic requests feedback for a user action.
 func (h *Host) Haptic(pattern Feedback) error { return h.platform(2, string(pattern)) }
 
-// CopyText requests a clipboard write. A failed write emits an Error event.
+// CopyText requests a clipboard write. A failed write emits an ActionError event.
 func (h *Host) CopyText(text string) error { return h.platform(3, text) }
 
 // OpenURL requests an HTTP, HTTPS or mailto link. Only call this in response
-// to a user action. An invalid or refused link emits an Error event.
+// to a user action. An invalid or refused link emits an ActionError event.
 func (h *Host) OpenURL(target string) error { return h.platform(4, target) }

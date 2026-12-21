@@ -1,0 +1,1 @@
+- Go apps receive `ActionError` when a clipboard write or an external link fails. They can keep the current view and report the problem.

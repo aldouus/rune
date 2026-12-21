@@ -244,7 +244,8 @@ Use `DisableFontSmoothing` to request unsmoothed text on platforms with a smooth
 Use `Host.SetTitle` and `Host.SetColorScheme` to update the window after launch.
 
 Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in response to user actions.
-Handle delayed clipboard and link failures as `Error` events. The JSON tree cannot issue native actions.
+Handle delayed clipboard and link failures as `ActionError` events.
+The view remains usable after an action fails. The JSON tree cannot issue native actions.
 
 ### Use two-way voice
 

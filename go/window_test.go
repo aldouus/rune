@@ -29,6 +29,9 @@ func TestNativeOptionsAndActions(t *testing.T) {
 		},
 		OnEvent: func(_ *Host, e Event) error {
 			if e.Type == Error {
+				return errors.New(e.Message)
+			}
+			if e.Type == ActionError {
 				refused = strings.Contains(e.Message, "link")
 			}
 			return nil

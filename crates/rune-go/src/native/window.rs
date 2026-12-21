@@ -98,7 +98,7 @@ unsafe extern "C" fn rune_go_window(
                 app.update_if(move |_, tx| {
                     tx.copy_then(text, |s: &mut EmbedState, result, tx| {
                         if result.is_err() {
-                            s.report_error("The clipboard refused the text.");
+                            s.report_action_error("The clipboard refused the text.");
                         }
                         tx.live_only();
                     });
@@ -111,13 +111,13 @@ unsafe extern "C" fn rune_go_window(
                     if tx
                         .open_url_redacted_then(&url, |s: &mut EmbedState, result, tx| {
                             if result.is_err() {
-                                s.report_error("The system could not open the link.");
+                                s.report_action_error("The system could not open the link.");
                             }
                             tx.live_only();
                         })
                         .is_err()
                     {
-                        s.report_error("Rune refused the link.");
+                        s.report_action_error("Rune refused the link.");
                     }
                     false
                 })
