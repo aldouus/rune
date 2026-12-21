@@ -273,9 +273,30 @@ Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in respo
 Handle delayed clipboard and link failures as `ActionError` events.
 The view remains usable after an action fails. The JSON tree cannot issue native actions.
 
+### Request capture access
+
+Import `github.com/anomalyco/rune/go/media` only when your app needs system capture.
+Start capture from a user action. Run blocking permission calls on a worker.
+
+- Call `media.RequestMicrophone(ctx)` on Android, iOS or macOS before you open voice.
+- On iOS and Android, read `media.OpenCamera(ctx)` until the channel closes or you have the image you need.
+- Cancel the context to release the camera. Check `frame.Err` for access errors. Only one reader can own the camera.
+- Read the 8-bit luminance plane at `frame.Y[y*frame.Stride+x]`. Use `frame.Rotation` for an upright portrait preview.
+  Go owns the frame bytes. The channel buffers one image and drops new samples while that slot is full.
+
+On Apple platforms, add a usage description for each device you use.
+The keys are `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`.
+Link AVFoundation, CoreMedia and CoreVideo when building an iOS archive into a Swift host.
+
+On Android, include [the optional host](media/android) with the Rune Kotlin sources.
+Use `dev.rune.RuneMediaActivity` or a subclass. Declare `android.permission.CAMERA` or `android.permission.RECORD_AUDIO` as needed.
+Include [its shrinker rules](media/android/proguard-rules.pro) when you run R8.
+If you restrict exported symbols, allow `Java_dev_rune_RuneMediaActivity_*` as well as `JNI_OnLoad`.
+Other apps can continue to use `RuneActivity` without capture permissions.
+
 ### Use two-way voice
 
-Obtain microphone permission in the platform host before calling `OpenVoice(sampleRate)`.
+Obtain microphone permission before calling `OpenVoice(sampleRate)`.
 Supported devices include Android (API 26 and later), iOS and macOS. Declare `RECORD_AUDIO` on Android or `NSMicrophoneUsageDescription` on Apple platforms.
 Wait for `State()` to return `VoiceRunning` and handle `VoiceInterrupted` and `VoiceFailed`.
 Use `Capture` and `Play` with mono `[]float32` samples in the range −1 to 1.
