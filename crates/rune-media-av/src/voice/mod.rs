@@ -7,7 +7,10 @@
 //! Bluetooth headset). Real-time CoreAudio input and render callbacks touch only lock-free SPSC
 //! ring buffers and atomics — zero heap allocations, zero mutex locks, and zero panics across FFI.
 //!
-//! On **Linux, Windows, Android, and Web (`wasm32`)**, [`Voice::open`] returns
+//! On **Android** (API 26+), request RECORD_AUDIO before starting. AAudio uses the voice
+//! communication preset on API 28+ for echo cancellation where available.
+//!
+//! On **Linux, Windows, and Web (`wasm32`)**, [`Voice::open`] returns
 //! [`VoiceError::Unsupported`]. [`Voice::open_fake`] with [`FakeVoice`] runs on every platform for
 //! deterministic headless testing of audio pipelines and the duplex lifecycle state machine.
 //!
@@ -24,6 +27,8 @@
 //! apps declaring `UIBackgroundModes: audio` stay live. Apps that want to pause in the background
 //! should call [`Voice::stop`] from their lifecycle hook.
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
 mod fake;
@@ -33,7 +38,7 @@ mod machine;
 #[cfg(target_os = "macos")]
 mod macos;
 mod ring;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
 mod unsupported;
 mod worker;
 
@@ -44,9 +49,11 @@ mod ring_tests;
 #[cfg(test)]
 mod tests;
 
+#[cfg(target_os = "android")]
+use android as platform;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use apple as platform;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
 use unsupported as platform;
 
 pub use fake::FakeVoice;
@@ -362,7 +369,7 @@ impl Voice {
     /// Returns immediately without starting hardware capture or prompting for microphone access.
     /// On bundled Apple `.app`s, fails fast with [`VoiceError::PermissionDenied`] when
     /// `NSMicrophoneUsageDescription` is absent from `Info.plist`. Returns
-    /// [`VoiceError::Unsupported`] on Linux, Windows, Android, and Web.
+    /// [`VoiceError::Unsupported`] on Linux, Windows, and Web.
     pub fn open(spec: VoiceSpec) -> Result<(Self, VoiceMic, VoiceSpeaker), VoiceError> {
         let validated = spec.validate()?;
         if !platform::IS_SUPPORTED {

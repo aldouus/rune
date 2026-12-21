@@ -648,9 +648,34 @@ fn concurrent_fake_full_duplex_push_mic_and_drain_speaker_never_deadlock() {
     assert!(seen.into_iter().all(|was_seen| was_seen));
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(target_os = "android")]
 #[test]
-fn open_returns_unsupported_on_non_apple_platforms() {
+#[ignore = "requires an Android emulator with RECORD_AUDIO and host audio disabled"]
+fn android_duplex_muted_loop() {
+    let (voice, mut mic, mut speaker) =
+        Voice::open(VoiceSpec::new(24_000, 1).muted(true)).expect("open");
+    for _ in 0..2 {
+        let played = speaker.played_frames();
+        voice.start();
+        wait_until(|| !matches!(voice.state(), VoiceState::Stopped | VoiceState::Starting));
+        assert_eq!(voice.state(), VoiceState::Running);
+        mic.clear();
+        let mut frames = [0.0; 480];
+        assert_eq!(speaker.push(&frames), Ok(480));
+        wait_until(|| mic.available_frames() >= 480 && speaker.played_frames() >= played + 480);
+        frames.fill(1.0);
+        assert_eq!(mic.read(&mut frames), 480);
+        assert_eq!(frames, [0.0; 480]);
+        voice.stop();
+        wait_until(|| voice.state() == VoiceState::Stopped);
+    }
+    drop(voice);
+    assert!(mic.is_closed() && speaker.is_closed());
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+#[test]
+fn open_returns_unsupported_without_a_native_backend() {
     let err = Voice::open(VoiceSpec::default()).unwrap_err();
     assert_eq!(err, VoiceError::Unsupported);
     assert!(err.to_string().contains("isn't supported"));

@@ -6,7 +6,7 @@ package rune
 #cgo !android,!ios,!rune_custom LDFLAGS: -L${SRCDIR}/../target/debug
 #cgo !ios LDFLAGS: -lrune_go
 #cgo darwin,!ios LDFLAGS: -framework AppKit -framework ApplicationServices -framework AudioToolbox -framework AVFoundation -framework AVKit -framework Carbon -framework CoreAudio -framework CoreFoundation -framework CoreGraphics -framework CoreMedia -framework CoreServices -framework CoreText -framework CoreVideo -framework Foundation -framework ImageIO -framework IOKit -framework IOSurface -framework Metal -framework Network -framework QuartzCore -framework Security -framework ServiceManagement -framework UniformTypeIdentifiers -lobjc -liconv
-#cgo android LDFLAGS: -llog -landroid -lunwind -ldl -lm
+#cgo android LDFLAGS: -llog -landroid -laaudio -lunwind -ldl -lm
 #cgo linux,!android LDFLAGS: -lutil -lrt -lpthread -lm -ldl
 #cgo windows LDFLAGS: -static -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization
 #include "bridge.h"

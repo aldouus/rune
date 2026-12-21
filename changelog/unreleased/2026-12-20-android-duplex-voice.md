@@ -1,0 +1,1 @@
+- Android supports duplex voice with AAudio. Hosts request microphone access before starting. Android 9 and later can use device echo cancellation when the audio route supports it.

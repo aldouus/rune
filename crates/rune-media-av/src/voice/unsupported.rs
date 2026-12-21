@@ -1,5 +1,5 @@
 //! Fallback stub for platforms without a native echo-cancelled duplex voice backend yet
-//! (Linux, Windows, Android, and Web). [`Voice::open`](super::Voice::open) returns
+//! (Linux, Windows, and Web). [`Voice::open`](super::Voice::open) returns
 //! [`VoiceError::Unsupported`]; [`Voice::open_fake`](super::Voice::open_fake) remains available
 //! everywhere for headless testing.
 
