@@ -232,6 +232,16 @@ Use `Host.SetTitle` and `Host.SetColorScheme` to update the window after launch.
 Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in response to user actions.
 Handle delayed clipboard and link failures as `Error` events. The JSON tree cannot issue native actions.
 
+### Use two-way voice
+
+Obtain microphone permission in the platform host before calling `OpenVoice(sampleRate)`.
+Supported devices include Android (API 26 and later), iOS and macOS. Declare `RECORD_AUDIO` on Android or `NSMicrophoneUsageDescription` on Apple platforms.
+Wait for `State()` to return `VoiceRunning` and handle `VoiceInterrupted` and `VoiceFailed`.
+Use `Capture` and `Play` with mono `[]float32` samples in the range −1 to 1.
+Both methods return immediately with the number of samples transferred. Keep the unplayed suffix until space is available.
+Use `SetMuted` to silence the input and `ClearSpeaker` to interrupt playback. Call `Close` on a worker to stop the device.
+Headless tests use `OpenTestVoice`, `FeedMicrophone` and `DrainSpeaker` without activating audio hardware.
+
 ### Select a document or photo
 
 Use `h.PickFile(maxBytes)` to select a document. On iOS and Android, `h.PickPhoto(maxBytes)` opens the system photo picker.

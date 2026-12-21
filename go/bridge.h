@@ -7,6 +7,7 @@
 typedef struct RuneWindow RuneWindow;
 typedef struct RuneHandle RuneHandle;
 typedef struct RuneRuntime RuneRuntime;
+typedef struct RuneVoice RuneVoice;
 
 // A null event releases the token. The receiver copies the bytes before returning.
 extern void runeGoEvent(uintptr_t, unsigned char *, size_t);
@@ -55,3 +56,12 @@ char *rune_go_capture(RuneRuntime *, uint32_t, unsigned char **, size_t *);
 void rune_go_free_png(unsigned char *, size_t);
 char *rune_go_settle(RuneRuntime *);
 void rune_go_end(RuneRuntime *);
+
+char *rune_go_voice_open(uint32_t, bool, RuneVoice **);
+uint8_t rune_go_voice_state(const RuneVoice *);
+void rune_go_voice_mute(RuneVoice *, bool);
+size_t rune_go_voice_read(RuneVoice *, float *, size_t, bool);
+size_t rune_go_voice_write(RuneVoice *, const float *, size_t, bool);
+size_t rune_go_voice_queued(const RuneVoice *);
+void rune_go_voice_clear(RuneVoice *);
+void rune_go_voice_close(RuneVoice *);

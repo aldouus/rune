@@ -10,6 +10,7 @@ mod notifications;
 mod picker;
 mod presence;
 mod replay;
+mod voice;
 mod window;
 
 use std::ffi::{CStr, CString, c_char};
