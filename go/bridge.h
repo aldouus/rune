@@ -31,6 +31,9 @@ void rune_go_presence(const RuneHandle *, const char *, bool, uintptr_t,
 char *rune_go_resolve_presence(RuneRuntime *, bool);
 void rune_go_pick(const RuneHandle *, uint8_t, size_t, uintptr_t,
                   void (*)(uintptr_t, uint8_t, char *, char *, unsigned char *, size_t));
+void rune_go_save(const RuneHandle *, const char *, const unsigned char *, size_t, uintptr_t,
+                  void (*)(uintptr_t, uint8_t, char *, char *, unsigned char *, size_t));
+char *rune_go_resolve_save(RuneRuntime *, const char *);
 char *rune_go_resolve_picker(RuneRuntime *, const char *, const char *, const unsigned char *, size_t);
 char *rune_go_resolve_folder(RuneRuntime *, const char *);
 char *rune_go_dispatch(const RuneHandle *, const unsigned char *, size_t);

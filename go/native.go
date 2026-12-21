@@ -76,6 +76,9 @@ func (a App) prepare() (*nativeApp, error) {
 	h.picker = func(kind uint8, limit int, token uintptr) {
 		startPicker(handle, kind, limit, token)
 	}
+	h.save = func(name string, data []byte, token uintptr) {
+		startSave(handle, name, data, token)
+	}
 	h.presence = func(reason string, fallback bool, done chan error) {
 		startPresence(handle, reason, fallback, done)
 	}

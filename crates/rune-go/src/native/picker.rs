@@ -1,6 +1,6 @@
 //! One-shot document, photo and folder selection. Never read a provider on the UI thread.
 use super::{EmbedHandle, EmbedState, Error, TestRuntime, checked};
-use rune::{FileDialogOptions, FileHandle, PhotoPickerOptions};
+use rune::{FileDialogKind, FileDialogOptions, FileHandle, PhotoPickerOptions};
 use std::ffi::{CStr, CString, c_char};
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -11,9 +11,28 @@ type SendFile = extern "C" fn(usize, u8, *const c_char, *const c_char, *const u8
 struct Reply {
     token: usize,
     send: Option<SendFile>,
+    on_drop: u8,
 }
 
 impl Reply {
+    fn new(token: usize, send: SendFile) -> Self {
+        Self {
+            token,
+            send: Some(send),
+            on_drop: 1,
+        }
+    }
+
+    fn worker(mut self, work: impl FnOnce(Self) + Send + 'static) {
+        // Once the user selected a file, a failed worker is an I/O error.
+        self.on_drop = 2;
+        drop(
+            std::thread::Builder::new()
+                .name("rune-file".into())
+                .spawn(move || work(self)),
+        );
+    }
+
     fn finish(mut self, status: u8) {
         if let Some(send) = self.send.take() {
             send(self.token, status, ptr::null(), ptr::null(), ptr::null(), 0);
@@ -24,14 +43,7 @@ impl Reply {
         match file {
             Err(_) => self.finish(2),
             Ok(None) => self.finish(1),
-            Ok(Some(file)) => {
-                // On a spawn failure the closure drops the pending reply.
-                drop(
-                    std::thread::Builder::new()
-                        .name("rune-file".into())
-                        .spawn(move || self.read(file, limit)),
-                );
-            }
+            Ok(Some(file)) => self.worker(move |reply| reply.read(file, limit)),
         }
     }
 
@@ -84,7 +96,14 @@ impl Reply {
 impl Drop for Reply {
     fn drop(&mut self) {
         if let Some(send) = self.send.take() {
-            send(self.token, 1, ptr::null(), ptr::null(), ptr::null(), 0);
+            send(
+                self.token,
+                self.on_drop,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                0,
+            );
         }
     }
 }
@@ -97,10 +116,7 @@ unsafe extern "C" fn rune_go_pick(
     token: usize,
     send: SendFile,
 ) {
-    let reply = Reply {
-        token,
-        send: Some(send),
-    };
+    let reply = Reply::new(token, send);
     drop(catch_unwind(AssertUnwindSafe(move || {
         // SAFETY: Go holds the host lock for this call.
         let host = unsafe { &*handle };
@@ -144,7 +160,70 @@ unsafe extern "C" fn rune_go_pick(
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn rune_go_save(
+    handle: *const EmbedHandle,
+    name: *const c_char,
+    data: *const u8,
+    len: usize,
+    token: usize,
+    send: SendFile,
+) {
+    let reply = Reply::new(token, send);
+    drop(catch_unwind(AssertUnwindSafe(move || {
+        // SAFETY: the host lock and the suggested name are valid for this call.
+        let (host, name) = unsafe { (&*handle, CStr::from_ptr(name)) };
+        if !host.is_mounted() {
+            return;
+        }
+        let name = name.to_string_lossy().into_owned();
+        let bytes = if len == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: Go lends len readable bytes until this function returns.
+            unsafe { std::slice::from_raw_parts(data, len) }.to_vec()
+        };
+        host.app_handle().update_if(move |_, tx| {
+            let options = FileDialogOptions {
+                file_name: Some(name),
+                ..Default::default()
+            };
+            tx.pick_save_file(options, move |_: &mut EmbedState, result, _| match result {
+                Ok(Some(file)) => {
+                    // The provider can block on disk access or a remote volume.
+                    reply.worker(move |reply| {
+                        let status = if file.write_bytes(&bytes).is_ok() {
+                            0
+                        } else {
+                            2
+                        };
+                        reply.finish(status);
+                    });
+                }
+                Ok(None) => reply.finish(1),
+                Err(_) => reply.finish(2),
+            });
+            false
+        });
+    })));
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn rune_go_resolve_save(rt: *mut TestRuntime, path: *const c_char) -> Error {
+    // SAFETY: the caller owns the runtime and lends an optional terminated path.
+    unsafe { resolve_path(rt, path, FileDialogKind::Save) }
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn rune_go_resolve_folder(rt: *mut TestRuntime, path: *const c_char) -> Error {
+    // SAFETY: the caller owns the runtime and lends an optional terminated path.
+    unsafe { resolve_path(rt, path, FileDialogKind::Folder) }
+}
+
+unsafe fn resolve_path(
+    rt: *mut TestRuntime,
+    path: *const c_char,
+    expected: FileDialogKind,
+) -> Error {
     checked(|| {
         let chosen = if path.is_null() {
             None
@@ -157,8 +236,8 @@ unsafe extern "C" fn rune_go_resolve_folder(rt: *mut TestRuntime, path: *const c
         };
         // SAFETY: only the active replay owns its runtime.
         let rt = unsafe { &mut *rt };
-        if !matches!(rt.file_dialog(), Some((rune::FileDialogKind::Folder, _))) {
-            return Err("No folder picker is open".into());
+        if !matches!(rt.file_dialog(), Some((kind, _)) if kind == expected) {
+            return Err(format!("No {expected:?} dialog is open"));
         }
         rt.resolve_file_dialog(chosen).map_err(|e| e.to_string())
     })
@@ -190,8 +269,11 @@ unsafe extern "C" fn rune_go_resolve_picker(
             )
         };
         // SAFETY: only the active replay owns the runtime.
-        unsafe { &mut *rt }
-            .resolve_file_dialog_handle(file)
+        let rt = unsafe { &mut *rt };
+        if !matches!(rt.file_dialog(), Some((FileDialogKind::Open, _))) {
+            return Err("No file picker is open".into());
+        }
+        rt.resolve_file_dialog_handle(file)
             .map_err(|e| e.to_string())
     })
 }

@@ -5,6 +5,8 @@ package rune
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -81,6 +83,81 @@ func TestPickFolder(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("folder result lost")
 		}
+	}
+}
+
+func TestSaveFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "résumé.zip")
+	if err := os.WriteFile(path, []byte("replace all these bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+		data []byte
+		want error
+	}{
+		{"replace", path, []byte{'a', 0, 'z'}, nil},
+		{"empty", path, nil, nil},
+		{"cancel", "", []byte("ignore"), ErrPickerCancelled},
+		{"cannot write", dir, []byte("x"), ErrSaveFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var done <-chan error
+			var host *Host
+			window := App{Initial: Patch{Create(1, Col, nil), SetRoot(1)}, OnReady: func(h *Host) error {
+				host = h
+				for _, bad := range []string{"", ".", "..", "../export", "D:\\x", "x\x00x", "\xff"} {
+					if err := <-h.SaveFile(bad, nil); !errors.Is(err, ErrSaveFailed) {
+						t.Errorf("name %q: %v", bad, err)
+					}
+				}
+				data := bytes.Clone(tc.data)
+				done = h.SaveFile("文档.zip", data)
+				clear(data)
+				return nil
+			}}
+			if err := Replay(window, Frame(0), ResolveSaveFile(tc.path), Settle()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, tc.want) {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("lost save result")
+			}
+			if tc.want == nil {
+				data, err := os.ReadFile(path)
+				if err != nil || !bytes.Equal(data, tc.data) {
+					t.Fatal(data, err)
+				}
+			}
+			if err := <-host.SaveFile("after.txt", nil); !errors.Is(err, ErrClosed) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCloseWithSave(t *testing.T) {
+	var done <-chan error
+	window := App{Initial: Patch{Create(1, Col, nil), SetRoot(1)}, OnReady: func(h *Host) error {
+		done = h.SaveFile("pending.txt", []byte("pending"))
+		return nil
+	}}
+	if err := Replay(window, Frame(0)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrPickerCancelled) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("close lost the pending save")
 	}
 }
 

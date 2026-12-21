@@ -8,6 +8,9 @@ extern void runeGoFile(uintptr_t, uint8_t, char *, char *, unsigned char *, size
 static inline void pickFile(const RuneHandle *h, uint8_t kind, size_t limit, uintptr_t token) {
     rune_go_pick(h, kind, limit, token, runeGoFile);
 }
+static inline void saveFile(const RuneHandle *h, const char *name, const unsigned char *data, size_t size, uintptr_t token) {
+    rune_go_save(h, name, data, size, token, runeGoFile);
+}
 */
 import "C"
 
@@ -15,6 +18,7 @@ import (
 	"errors"
 	"runtime/cgo"
 	"strings"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -22,6 +26,7 @@ var (
 	ErrPickerCancelled = errors.New("rune: selection cancelled")
 	ErrPickerFailed    = errors.New("rune: cannot read the selection")
 	ErrFileTooLarge    = errors.New("rune: the selection exceeds the byte limit")
+	ErrSaveFailed      = errors.New("rune: cannot save the file")
 )
 
 // PickedFile contains a copy of the selection. Its name and MIME type
@@ -82,10 +87,47 @@ func startPicker(handle *C.RuneHandle, kind uint8, limit int, token uintptr) {
 	C.pickFile(handle, C.uint8_t(kind), C.size_t(limit), C.uintptr_t(token))
 }
 
+// SaveFile opens the native Save dialog with a suggested base name. Rune
+// takes a copy before returning and replaces the selected file on a worker.
+// The channel delivers nil, ErrPickerCancelled, or an error exactly once.
+func (h *Host) SaveFile(name string, data []byte) <-chan error {
+	done := make(chan error, 1)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case h.save == nil:
+		done <- ErrClosed
+	case strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\:\x00") || !utf8.ValidString(name):
+		done <- ErrSaveFailed
+	case len(data) > 1<<31-1:
+		done <- ErrFileTooLarge
+	default:
+		h.save(name, data, uintptr(cgo.NewHandle(done)))
+	}
+	return done
+}
+
+func startSave(handle *C.RuneHandle, name string, data []byte, token uintptr) {
+	arg := C.CString(name)
+	defer C.free(unsafe.Pointer(arg))
+	C.saveFile(handle, arg, (*C.uchar)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(len(data)), C.uintptr_t(token))
+}
+
 //export runeGoFile
 func runeGoFile(token C.uintptr_t, status C.uint8_t, name, mime *C.char, data *C.uchar, size C.size_t) {
 	id := cgo.Handle(token)
 	defer id.Delete()
+	if save, ok := id.Value().(chan error); ok {
+		switch status {
+		case 0:
+			save <- nil
+		case 1:
+			save <- ErrPickerCancelled
+		default:
+			save <- ErrSaveFailed
+		}
+		return
+	}
 	if folder, ok := id.Value().(chan PickedFolder); ok {
 		switch status {
 		case 0:
@@ -109,6 +151,22 @@ func runeGoFile(token C.uintptr_t, status C.uint8_t, name, mime *C.char, data *C
 		file.Err = ErrPickerFailed
 	}
 	id.Value().(chan PickedFile) <- file
+}
+
+// ResolveSaveFile answers a pending Save dialog in Replay. A nonempty
+// path writes a real file. Use a temporary directory. An empty path cancels.
+func ResolveSaveFile(path string) Step {
+	return Step{run: func(rt *C.RuneRuntime) error {
+		if path == "" {
+			return result(C.rune_go_resolve_save(rt, nil))
+		}
+		if strings.ContainsRune(path, 0) || !utf8.ValidString(path) {
+			return ErrSaveFailed
+		}
+		name := C.CString(path)
+		defer C.free(unsafe.Pointer(name))
+		return result(C.rune_go_resolve_save(rt, name))
+	}}
 }
 
 // ResolveFolder answers a folder picker in Replay. An empty path cancels.

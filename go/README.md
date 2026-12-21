@@ -267,6 +267,11 @@ In a native replay, pass `ResolvePicker(&PickedFile{Name: "example.txt", Data: [
 Pass `ResolvePicker(nil)` to cancel.
 On desktop, `h.PickFolder()` returns a directory path. Use `ResolveFolder(path)` in tests, with an empty path for cancellation.
 
+Use `h.SaveFile("notes.txt", data)` to open the native Save dialog. Pass a base name without a directory.
+Rune copies the bytes before it returns. A worker writes to the selected file through the platform file provider.
+The channel sends one result. A successful write returns nil. Cancellation returns `ErrPickerCancelled`.
+In Replay, `ResolveSaveFile(path)` replaces the file at a test path. Use a temporary directory or pass an empty path to cancel.
+
 ### Store credentials and verify the user
 
 Use `ui.CredentialStore{Service: "org.example.notes"}` on a worker goroutine.
