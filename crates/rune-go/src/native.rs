@@ -7,6 +7,7 @@
 
 mod credentials;
 mod notifications;
+mod picker;
 mod presence;
 mod replay;
 mod window;

@@ -93,6 +93,7 @@ type session struct {
 	dispatch func([]byte) error
 	native   func(uint8, string) error
 	presence func(string, bool, chan error)
+	picker   func(bool, int, uintptr)
 	events   chan []byte
 	overflow chan struct{}
 	done     chan struct{}
@@ -172,6 +173,7 @@ func (h *Host) stopLocked() {
 		h.dispatch = nil
 		h.native = nil
 		h.presence = nil
+		h.picker = nil
 		close(h.done)
 	}
 }

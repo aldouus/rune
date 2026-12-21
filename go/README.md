@@ -232,6 +232,15 @@ Use `Host.SetTitle` and `Host.SetColorScheme` to update the window after launch.
 Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in response to user actions.
 Handle delayed clipboard and link failures as `Error` events. The JSON tree cannot issue native actions.
 
+### Select a document or photo
+
+Use `h.PickFile(maxBytes)` to select a document. On iOS and Android, `h.PickPhoto(maxBytes)` opens the system photo picker.
+Each channel delivers one `PickedFile`. Wait on a worker goroutine. Check `Err` before reading `Data`.
+A cancelled dialog returns `ErrPickerCancelled`. A stream that exceeds the limit returns `ErrFileTooLarge`.
+The provider supplies the file name and MIME type. Validate both before use.
+In a native replay, pass `ResolvePicker(&PickedFile{Name: "example.txt", Data: []byte("test")})` to simulate selection.
+Pass `ResolvePicker(nil)` to cancel.
+
 ### Store credentials and verify the user
 
 Use `ui.CredentialStore{Service: "org.example.notes"}` on a worker goroutine.

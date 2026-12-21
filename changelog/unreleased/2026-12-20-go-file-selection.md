@@ -1,0 +1,1 @@
+- The Go binding exposes the system document and photo pickers. Applications specify a byte limit and receive the selection off the UI thread. Replay accepts in-memory files and cancellations.
