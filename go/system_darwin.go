@@ -1,18 +1,11 @@
-//go:build cgo && darwin
+//go:build cgo && darwin && !ios
 
 package rune
 
-import (
-	"runtime"
-	"syscall"
-)
+import "syscall"
 
 func hostSystem() (release, model string) {
 	release, _ = syscall.Sysctl("kern.osproductversion")
-	selector := "hw.model"
-	if runtime.GOOS == "ios" {
-		selector = "hw.machine"
-	}
-	model, _ = syscall.Sysctl(selector)
+	model, _ = syscall.Sysctl("hw.model")
 	return release, model
 }

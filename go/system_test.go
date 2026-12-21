@@ -12,7 +12,7 @@ func TestCurrentSystem(t *testing.T) {
 	if sys.OS != runtime.GOOS {
 		t.Fatal("unexpected operating system")
 	}
-	if runtime.GOOS == "darwin" && (sys.Release == "" || sys.Model == "") {
-		t.Fatal("missing macOS product metadata")
+	if (runtime.GOOS == "darwin" || runtime.GOOS == "ios") && (sys.Release == "" || sys.Model == "") {
+		t.Fatal("missing Apple product metadata")
 	}
 }
