@@ -1,0 +1,1 @@
+- Headless Go clicks preserve a reader's scroll position before hit testing, including in bottom-following lists.

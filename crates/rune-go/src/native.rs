@@ -205,9 +205,18 @@ unsafe extern "C" fn rune_go_frame(rt: *mut TestRuntime, dt: f64) -> Error {
 unsafe extern "C" fn rune_go_click(rt: *mut TestRuntime, id: u32) -> Error {
     checked(|| {
         // SAFETY: the driver has exclusive access on the runtime thread.
-        unsafe { &mut *rt }
-            .try_click(&NodeId(id).element_key())
-            .map_err(|e| e.to_string())
+        let runtime = unsafe { &mut *rt };
+        // Runtime::try_click resets sticky lists as if a session just opened.
+        // Use its clipped hit point with the same scroll policy as Settle.
+        runtime.core_mut().settle_reveal();
+        runtime.frame(1. / 60.);
+        let (x, y) = runtime.core().find_click_point(&NodeId(id).element_key())
+            .map_err(|e| e.to_string())?;
+        runtime.pointer_move(x, y);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.frame(1. / 60.);
+        Ok(())
     })
 }
 
