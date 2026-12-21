@@ -459,6 +459,9 @@ impl Encode for TreeOp {
             Self::Instant => encode_tagged!(w, "op" => "instant"),
             Self::ScrollTo { id, x, y, instant } => encode_tagged!(w, "op" => "scroll_to", "id" => id, "x" => x, "y" => y, "instant" => instant),
             Self::ScrollIntoView { id } => encode_tagged!(w, "op" => "scroll_into_view", "id" => id),
+            Self::ReleaseStickBottom { id } => encode_tagged!(w, "op" => "release_stick_bottom", "id" => id),
+            Self::ScrollToBottom { id, instant } => encode_tagged!(w, "op" => "scroll_to_bottom", "id" => id, "instant" => instant),
+            Self::KeepOnScreen { id } => encode_tagged!(w, "op" => "keep_on_screen", "id" => id),
         }
     }
 }
@@ -469,6 +472,7 @@ impl Decode for TreeOp {
             "clear", "set_root", "create", "set_key", "set_props", "patch_props", "set_text",
             "set_value", "set_children", "insert_child", "remove_child", "move_child", "remove",
             "want_rects", "focus", "blur", "animate", "instant", "scroll_to", "scroll_into_view",
+            "release_stick_bottom", "scroll_to_bottom", "keep_on_screen",
         ];
         match take_tag(node, "op")? {
             "clear" => Ok(Self::Clear),
@@ -514,6 +518,9 @@ impl Decode for TreeOp {
                 instant: def(node, "instant")?,
             }),
             "scroll_into_view" => Ok(Self::ScrollIntoView { id: req(node, "id")? }),
+            "release_stick_bottom" => Ok(Self::ReleaseStickBottom { id: req(node, "id")? }),
+            "scroll_to_bottom" => Ok(Self::ScrollToBottom { id: req(node, "id")?, instant: def(node, "instant")? }),
+            "keep_on_screen" => Ok(Self::KeepOnScreen { id: req(node, "id")? }),
             other => Err(Error::unknown_variant(other, VARIANTS)),
         }
     }

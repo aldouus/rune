@@ -86,6 +86,15 @@ pub(crate) fn flush_tx_cmds(cmds: impl IntoIterator<Item = TxCmd>, tx: &mut Tx) 
                 }
             }
             TxCmd::ScrollIntoView { id } => tx.scroll_into_view(id.element_key()),
+            TxCmd::ReleaseStickBottom { id } => tx.release_stick_bottom(id.element_key()),
+            TxCmd::ScrollToBottom { id, instant } => {
+                if instant {
+                    tx.scroll_to_bottom_instant(id.element_key());
+                } else {
+                    tx.scroll_to_bottom(id.element_key());
+                }
+            }
+            TxCmd::KeepOnScreen { id } => tx.keep_on_screen(id.element_key()),
         }
     }
 }
@@ -250,7 +259,8 @@ fn apply_input_props(out: El, id: NodeId, props: &NodeProps) -> El {
     if let Some(c) = color(&props.selection_color) {
         out = out.selection_color(c);
     }
-    apply!(out, props; flags single_line => single_line, secure => secure);
+    apply!(out, props; flags single_line => single_line, secure => secure, wrap_text => wrap);
+    out = out.return_inserts_newline(props.return_inserts_newline);
     if props.read_only {
         out = out.read_only(true);
     }

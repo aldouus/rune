@@ -275,7 +275,10 @@ fn tree_ops_events_and_commands_round_trip() {
         .push(TreeOp::Focus { id: NodeId(1), ring: true })
         .push(TreeOp::Blur)
         .push(TreeOp::ScrollTo { id: NodeId(1), x: 1.0, y: 2.0, instant: false })
-        .push(TreeOp::ScrollIntoView { id: NodeId(1) });
+        .push(TreeOp::ScrollIntoView { id: NodeId(1) })
+        .push(TreeOp::ReleaseStickBottom { id: NodeId(1) })
+        .push(TreeOp::ScrollToBottom { id: NodeId(1), instant: true })
+        .push(TreeOp::KeepOnScreen { id: NodeId(1) });
     round_trip(&patch);
 
     // Ensure explicit null on SetRoot is preserved and omitted defaults on Remove/Focus work.

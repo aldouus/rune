@@ -346,6 +346,12 @@ pub enum TreeOp {
     },
     /// Scrolls enclosing scroll viewports to reveal `id`.
     ScrollIntoView { id: NodeId },
+    /// Detach from the bottom before navigating into scrollback.
+    ReleaseStickBottom { id: NodeId },
+    /// Scroll to the last row and resume following a sticky bottom.
+    ScrollToBottom { id: NodeId, instant: bool },
+    /// Anchor a visible element while updating its enclosing viewport.
+    KeepOnScreen { id: NodeId },
 }
 
 /// Event emitted from Rune back to the driving external runtime.

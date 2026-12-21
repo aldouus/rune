@@ -126,6 +126,7 @@ pub struct NodeProps {
     pub caret_color: Option<ColorSpec>,
     pub selection_color: Option<ColorSpec>,
     pub single_line: bool,
+    pub return_inserts_newline: bool,
     pub secure: bool,
     pub read_only: bool,
     pub max_len: Option<usize>,
@@ -248,6 +249,7 @@ pub struct PropsPatch {
     pub caret_color: PropChange<ColorSpec>,
     pub selection_color: PropChange<ColorSpec>,
     pub single_line: Option<bool>,
+    pub return_inserts_newline: Option<bool>,
     pub secure: Option<bool>,
     pub read_only: Option<bool>,
     pub max_len: PropChange<usize>,
@@ -528,7 +530,7 @@ pub(crate) fn apply_props_patch(dst: &mut NodeProps, p: &PropsPatch, apply_value
     apply!(f32: w h w_frac h_frac min_w max_w min_h max_h grow shrink aspect_ratio pad px py pt pr pb pl
         mt mr mb ml gap radius border_width font_size font_weight line_height tracking);
     apply!(bool: w_full h_full w_fit h_fit flex_wrap mono italic wrap_text truncate selectable
-        single_line secure read_only on_press on_double_press on_input on_submit on_focus on_hover
+        single_line return_inserts_newline secure read_only on_press on_double_press on_input on_submit on_focus on_hover
         want_rect disabled);
     apply!(copy: align_items justify cursor scroll text_align max_lines max_len input_mode focusable
         role);

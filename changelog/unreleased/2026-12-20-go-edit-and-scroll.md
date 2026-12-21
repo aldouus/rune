@@ -1,0 +1,1 @@
+- Go apps can wrap multiline inputs, choose the Return action, release bottom tracking and keep a row anchored across edits. Headless drivers can now send wheel events.

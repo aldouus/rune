@@ -98,6 +98,18 @@ unsafe extern "C" fn rune_go_viewport(
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn rune_go_wheel(rt: *mut TestRuntime, x: f32, y: f32, dx: f32, dy: f32) -> Error {
+    checked(|| {
+        if ![x, y, dx, dy].into_iter().all(f32::is_finite) {
+            return Err("Invalid wheel sample".into());
+        }
+        // SAFETY: replay has exclusive runtime access on this thread.
+        unsafe { &mut *rt }.wheel_xy(x, y, dx, dy);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn rune_go_pointer(rt: *mut TestRuntime, action: u8, x: f32, y: f32) -> Error {
     checked(|| {
         if !x.is_finite() || !y.is_finite() {
@@ -150,7 +162,9 @@ unsafe extern "C" fn rune_go_settle(rt: *mut TestRuntime) -> Error {
         // SAFETY: the driver has exclusive access on the runtime thread.
         let runtime = unsafe { &mut *rt };
         runtime.frame(0.);
-        runtime.settle_all();
+        // A replay step is not a session switch. Leave a detached scroll
+        // viewport at the reader's position when landing animations.
+        runtime.core_mut().settle_reveal();
         runtime.frame(0.);
         // Landing can move the hovered node away from the pointer. Advance
         // interaction tracks to rest, but never chase a repeating animation.

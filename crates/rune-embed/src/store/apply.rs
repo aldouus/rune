@@ -150,6 +150,24 @@ impl TreeStore {
                 self.pending_tx.push(TxCmd::ScrollIntoView { id: *id });
                 Ok(false)
             }
+            TreeOp::ScrollToBottom { id, instant } => {
+                if !self.nodes.contains_key(id) {
+                    return Err(PatchError::UnknownNode(*id));
+                }
+                self.pending_tx.push(TxCmd::ScrollToBottom { id: *id, instant: *instant });
+                Ok(false)
+            }
+            TreeOp::ReleaseStickBottom { id } | TreeOp::KeepOnScreen { id } => {
+                if !self.nodes.contains_key(id) {
+                    return Err(PatchError::UnknownNode(*id));
+                }
+                self.pending_tx.push(if matches!(op, TreeOp::KeepOnScreen { .. }) {
+                    TxCmd::KeepOnScreen { id: *id }
+                } else {
+                    TxCmd::ReleaseStickBottom { id: *id }
+                });
+                Ok(false)
+            }
         }
     }
 }

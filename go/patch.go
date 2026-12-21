@@ -81,6 +81,18 @@ func ScrollTo(id ID, x, y float32, instant bool) Op {
 }
 func ScrollIntoView(id ID) Op { return Op{"op": "scroll_into_view", "id": id} }
 
+// ReleaseStickBottom stops a scroll container from following its content.
+func ReleaseStickBottom(id ID) Op { return Op{"op": "release_stick_bottom", "id": id} }
+
+// ScrollToBottom shows the end of the list. A sticky viewport will follow new rows again.
+func ScrollToBottom(id ID, instant bool) Op {
+	return Op{"op": "scroll_to_bottom", "id": id, "instant": instant}
+}
+
+// KeepOnScreen holds a visible element in place across this patch, for example
+// while inserting earlier rows above it.
+func KeepOnScreen(id ID) Op { return Op{"op": "keep_on_screen", "id": id} }
+
 func ids(nodes []ID) []ID {
 	if nodes == nil {
 		return []ID{}

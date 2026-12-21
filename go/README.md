@@ -157,12 +157,16 @@ ui.Create(2, ui.Col, ui.Props{"w_full": true, "virtual_row_height": 44})
 Set `on_scroll` on the scrolling container to receive `Scroll` events.
 `Event.Position.Offset` gives the scroll position in points. `Max` gives the scroll limit.
 `Viewport` and `Drawn` give the target and painted sizes of the viewport.
+Use `ReleaseStickBottom(list)` before a jump into scrollback and `ScrollToBottom(list, true)` to follow new rows again.
+Include `KeepOnScreen(row)` in a patch that prepends items to retain the reader's position.
+Use `Wheel(x, y, dx, dy)` in replay to test user scrolling.
 Set `on_viewport` on the root to receive `ViewportChanged` at mount and when display settings change.
 `Event.Viewport` includes the size, scale, system appearance, keyboard height, and safe area.
 
 ### Receive events
 
 - Enable the relevant properties, such as `on_press`, `on_input`, `on_submit`, `on_focus`, or `on_hover`.
+- Set `return_inserts_newline` and `wrap_text` on a multiline input for plain Return to start a new line.
 - Read `Event.Pointer.Mods` on a press to handle a range selection or a modified click.
   In a replay, use `HoldModifiers(Modifiers{Shift: true})` before the click and `HoldModifiers(Modifiers{})` after it.
 - Set `"gradient": [2]string{"#f97744", "#ab2908"}` for a vertical gradient. Pass `nil` to clear it in a property patch.

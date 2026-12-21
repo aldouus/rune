@@ -36,6 +36,9 @@ impl Values {
                 | TreeOp::Animate
                 | TreeOp::Instant
                 | TreeOp::ScrollTo { .. }
+                | TreeOp::KeepOnScreen { .. }
+                | TreeOp::ScrollToBottom { .. }
+                | TreeOp::ReleaseStickBottom { .. }
                 | TreeOp::ScrollIntoView { .. } => continue,
                 TreeOp::Clear
                 | TreeOp::SetRoot { .. }

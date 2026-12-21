@@ -45,6 +45,7 @@ char *rune_go_modifiers(RuneRuntime *, uint8_t);
 char *rune_go_back(RuneRuntime *);
 char *rune_go_viewport(RuneRuntime *, float, float, float, bool, float, float, float, float, float);
 char *rune_go_pointer(RuneRuntime *, uint8_t, float, float);
+char *rune_go_wheel(RuneRuntime *, float, float, float, float);
 char *rune_go_touch(RuneRuntime *, uint64_t, uint8_t, float, float, double);
 char *rune_go_bounds(RuneRuntime *, uint32_t, float *, bool *);
 char *rune_go_capture(RuneRuntime *, uint32_t, unsigned char **, size_t *);

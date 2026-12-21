@@ -29,6 +29,29 @@ func TestReplayViewportReportsOnlyChanges(t *testing.T) {
 	}
 }
 
+func TestScrollbackAnchor(t *testing.T) {
+	var host *Host
+	var initial, moved, anchored, top, bottom Bounds
+	app := App{Options: Options{Width: 300, Height: 200}, Initial: Patch{
+		Create(1, Col, Props{"w_full": true, "h_full": true, "scroll": "vertical_stick_bottom"}),
+		Create(2, Box, Props{"w_full": true, "h": 380, "shrink": 0}),
+		Create(3, Box, Props{"w_full": true, "h": 70, "shrink": 0}),
+		Create(4, Box, Props{"w_full": true, "h": 90, "shrink": 0}),
+		SetChildren(1, 2, 3, 4), SetRoot(1),
+	}, OnReady: func(h *Host) error { host = h; return nil }}
+	err := Replay(app, Settle(), Inspect(3, &initial),
+		Wheel(50, 50, 0, 60), Settle(), Inspect(3, &moved),
+		Check(func() error { return host.Apply(Patch{KeepOnScreen(3), PatchProps(2, Props{"h": 460})}) }),
+		Settle(), Inspect(3, &anchored),
+		Check(func() error { return host.Apply(Patch{ReleaseStickBottom(1), ScrollTo(1, 0, 0, true)}) }),
+		Settle(), Inspect(2, &top),
+		Check(func() error { return host.Apply(Patch{ScrollToBottom(1, true)}) }),
+		Settle(), Inspect(3, &bottom))
+	if err != nil || initial.Rect[1] >= moved.Rect[1] || moved.Rect[1] != anchored.Rect[1] || top.Rect[1] != 0 || bottom.Rect != initial.Rect {
+		t.Fatalf("initial %v scrolled %v anchored %v top %v bottom %v err %v", initial, moved, anchored, top, bottom, err)
+	}
+}
+
 func TestVirtualRowsMountByID(t *testing.T) {
 	const first, last ID = 10, 5009
 	app := App{Options: Options{Width: 320, Height: 300}, Initial: Patch{

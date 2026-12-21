@@ -4,7 +4,8 @@
 //! Instead of rebuilding a full JSON tree every commit, callers maintain flat numeric [`NodeId`]s
 //! inside a [`TreeStore`] and send incremental [`Patch`] operations (`Create`, `PatchProps`,
 //! `SetText`, `SetValue`, `InsertChild`, `MoveChild`, `RemoveChild`, `SetChildren`, `Remove`,
-//! `WantRects`, `Focus`, `Blur`, `ScrollTo`, `ScrollIntoView`), or replace the whole tree with
+//! `WantRects`, `Focus`, `Blur`, `ScrollTo`, `ScrollIntoView`, `KeepOnScreen`,
+//! `ReleaseStickBottom`, `ScrollToBottom`), or replace the whole tree with
 //! [`TreeSpec`].
 //!
 //! Unchanged subtrees without live [`NodeKind::TextInput`] descendants reuse cached [`rune::El`]

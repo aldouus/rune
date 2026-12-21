@@ -95,6 +95,13 @@ func HoldModifiers(mods Modifiers) Step {
 	}}
 }
 
+// Wheel scrolls at a window position in points. Positive dy moves toward the top.
+func Wheel(x, y, dx, dy float32) Step {
+	return Step{run: func(rt *C.RuneRuntime) error {
+		return result(C.rune_go_wheel(rt, C.float(x), C.float(y), C.float(dx), C.float(dy)))
+	}}
+}
+
 // Back sends a committed system back gesture.
 func Back() Step {
 	return Step{run: func(rt *C.RuneRuntime) error { return result(C.rune_go_back(rt)) }}

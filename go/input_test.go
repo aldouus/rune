@@ -41,6 +41,28 @@ func TestShortcutsDoNotEchoText(t *testing.T) {
 	}
 }
 
+func TestReturnInsertsNewline(t *testing.T) {
+	var typed, submitted string
+	app := App{Initial: Patch{
+		Create(0, TextInput, Props{"w_full": true, "h_full": true, "wrap_text": true, "label": "Message", "on_input": true, "on_submit": true, "return_inserts_newline": true}),
+		SetRoot(0),
+	}, OnEvent: func(h *Host, e Event) error {
+		if e.Type == Input {
+			typed = e.Value
+			return h.Apply(Patch{SetValue(0, e.Value, e.Seq, nil)})
+		}
+		if e.Type == Submit {
+			submitted = e.Value
+		}
+		return nil
+	}}
+	err := Replay(app, Settle(), Click(0), Settle(), Type("first"), Enter(), Type("second"), Settle(),
+		PressKey("Enter", Modifiers{Cmd: true}), Settle())
+	if err != nil || typed != "first\nsecond" || submitted != typed {
+		t.Fatalf("typed %q submitted %q error %v", typed, submitted, err)
+	}
+}
+
 func TestModifiedPress(t *testing.T) {
 	var presses []Modifiers
 	app := App{Initial: Patch{
