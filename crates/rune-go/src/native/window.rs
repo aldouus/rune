@@ -140,6 +140,10 @@ unsafe extern "C" fn rune_go_window(
                     false
                 })
             }
+            6 => app.update_if(|_, tx| {
+                tx.request_paste();
+                false
+            }),
             _ => return Err("Unknown native action".into()),
         }
         Ok(())

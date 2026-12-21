@@ -229,7 +229,10 @@ unsafe extern "C" fn rune_go_headless(
         let app = unsafe { Box::from_raw(window) };
         let mut menu = MenuGuard::attach(&app.shared, true);
         menu.drain();
-        let runtime = app.headless_runtime_with_on_ready((width, height), Env::default());
+        let mut runtime = app.headless_runtime_with_on_ready((width, height), Env::default());
+        // A replay owns its clipboard. Copy and paste must never touch a
+        // user's clipboard or carry a value to the next replay.
+        runtime.use_clipboard(&rune::clipboard::memory());
         let rt = TestRuntime { menu, runtime };
         // SAFETY: the caller owns this slot and will release the runtime on the same thread.
         unsafe { *out = Box::into_raw(Box::new(rt)) };

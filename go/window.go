@@ -57,6 +57,11 @@ func (h *Host) Haptic(pattern Feedback) error { return h.platform(2, string(patt
 // CopyText requests a clipboard write. A failed write emits an ActionError event.
 func (h *Host) CopyText(text string) error { return h.platform(3, text) }
 
+// RequestPaste asks the platform to paste into the focused field. The field
+// receives a normal input event. Call this only for a user's paste action,
+// after the target has focus.
+func (h *Host) RequestPaste() error { return h.platform(6, "") }
+
 // OpenURL requests an HTTP, HTTPS or mailto link. Only call this in response
 // to a user action. An invalid or refused link emits an ActionError event.
 func (h *Host) OpenURL(target string) error { return h.platform(4, target) }

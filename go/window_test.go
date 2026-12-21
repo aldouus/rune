@@ -36,6 +36,47 @@ func TestNativeFontFamilies(t *testing.T) {
 	}
 }
 
+func TestPasteIntoFocusedField(t *testing.T) {
+	var host *Host
+	var value string
+	app := App{
+		Initial: Patch{
+			Create(1, TextInput, Props{"w": 160, "h": 40, "on_input": true, "secure": true, "label": "Passphrase"}),
+			SetRoot(1),
+		},
+		OnReady: func(h *Host) error {
+			host = h
+			return nil
+		},
+		OnEvent: func(h *Host, e Event) error {
+			switch e.Type {
+			case Error, ActionError:
+				return errors.New(e.Message)
+			case Input:
+				value = e.Value
+				return h.Apply(Patch{SetValue(e.ID, e.Value, e.Seq, nil)})
+			}
+			return nil
+		},
+	}
+	paste := Check(func() error { return host.RequestPaste() })
+	if err := Replay(app, Settle(), Check(func() error {
+		return host.CopyText("a test value")
+	}), Settle(), Click(1), Settle(), paste, Settle()); err != nil {
+		t.Fatal(err)
+	}
+	if value != "a test value" || !errors.Is(host.RequestPaste(), ErrClosed) {
+		t.Fatal("paste did not respect the focused field or host lifetime")
+	}
+	value = ""
+	if err := Replay(app, Settle(), Click(1), Settle(), paste, Settle()); err != nil {
+		t.Fatal(err)
+	}
+	if value != "" {
+		t.Fatal("a new replay inherited clipboard data")
+	}
+}
+
 func TestNativeOptionsAndActions(t *testing.T) {
 	var host *Host
 	var refused bool

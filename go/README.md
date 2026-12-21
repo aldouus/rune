@@ -270,6 +270,9 @@ Call `Host.SetFontFamilies(sans, mono)` to change both lists for all windows.
 An empty string selects the default for that slot.
 
 Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in response to user actions.
+Use `Host.RequestPaste()` when a user selects Paste. Wait for the target's focus event first.
+The editor applies the paste to the selection and reports the edit through its normal input event.
+Each headless replay uses a private in-memory clipboard.
 Handle delayed clipboard and link failures as `ActionError` events.
 The view remains usable after an action fails. The JSON tree cannot issue native actions.
 
