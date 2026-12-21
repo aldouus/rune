@@ -122,6 +122,24 @@ unsafe extern "C" fn rune_go_window(
                     false
                 })
             }
+            5 => {
+                let lists = rune_json::parse_owned(arg).map_err(|e| e.to_string())?;
+                let Some([sans, mono]) = lists.as_array() else {
+                    return Err("Expected sans and mono family lists".into());
+                };
+                let family = |value: &rune_json::Value| {
+                    value
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control))
+                        .map(str::to_owned)
+                        .ok_or("Invalid font family list")
+                };
+                let (sans, mono) = (family(sans)?, family(mono)?);
+                app.update_if(move |_, tx| {
+                    tx.set_font_families(sans, mono);
+                    false
+                })
+            }
             _ => return Err("Unknown native action".into()),
         }
         Ok(())

@@ -259,6 +259,11 @@ Set `Options.MinWidth` and `MinHeight` together. Set `TitlebarHeight` to draw a 
 Use `DisableFontSmoothing` to request unsmoothed text on platforms with a smoothing preference.
 Use `Host.SetTitle` and `Host.SetColorScheme` to update the window after launch.
 
+Set `Options.SansFamily` and `Options.MonoFamily` to select fonts before the first layout.
+Use a CSS family list such as `"Roboto, Noto Sans, Inter"`. Rune skips missing fonts.
+Call `Host.SetFontFamilies(sans, mono)` to change both lists for all windows.
+An empty string selects the default for that slot.
+
 Native apps can call `Host.CopyText`, `Host.OpenURL`, and `Host.Haptic` in response to user actions.
 Handle delayed clipboard and link failures as `ActionError` events.
 The view remains usable after an action fails. The JSON tree cannot issue native actions.

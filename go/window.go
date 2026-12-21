@@ -3,6 +3,7 @@
 package rune
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -59,3 +60,19 @@ func (h *Host) CopyText(text string) error { return h.platform(3, text) }
 // OpenURL requests an HTTP, HTTPS or mailto link. Only call this in response
 // to a user action. An invalid or refused link emits an ActionError event.
 func (h *Host) OpenURL(target string) error { return h.platform(4, target) }
+
+// SetFontFamilies changes Rune's sans and mono slots across native windows.
+// Pass comma-separated CSS family names. An empty list restores the default.
+func (h *Host) SetFontFamilies(sans, mono string) error {
+	if sans == "" {
+		sans = "Inter"
+	}
+	if mono == "" {
+		mono = "ui-monospace"
+	}
+	lists, err := json.Marshal([2]string{sans, mono})
+	if err != nil {
+		return err
+	}
+	return h.platform(5, string(lists))
+}

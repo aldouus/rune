@@ -101,7 +101,13 @@ func (a App) prepare() (*nativeApp, error) {
 		// Rust decodes the command before returning. No Go pointers escape.
 		return result(C.rune_go_dispatch(handle, (*C.uchar)(unsafe.SliceData(data)), C.size_t(len(data))))
 	}
-	if err := h.Apply(a.Initial); err != nil {
+	if o.SansFamily != "" || o.MonoFamily != "" {
+		err = h.SetFontFamilies(o.SansFamily, o.MonoFamily)
+	}
+	if err == nil {
+		err = h.Apply(a.Initial)
+	}
+	if err != nil {
 		C.rune_go_cancel(window)
 		n.release()
 		return nil, err

@@ -3,10 +3,38 @@
 package rune
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
 )
+
+func TestNativeFontFamilies(t *testing.T) {
+	var mono, sans []byte
+	app := App{
+		Options: Options{Width: 240, Height: 80, SansFamily: "ui-monospace"},
+		Initial: Patch{
+			Create(1, Text, Props{"text": "iiiiWWWW", "font_size": 22, "on_press": true}),
+			SetRoot(1),
+		},
+		OnEvent: func(h *Host, e Event) error {
+			if e.Type == Press {
+				return h.SetFontFamilies("", "")
+			}
+			return nil
+		},
+	}
+	if err := Replay(app, Settle(), Capture(1, &mono), Click(1), Settle(), Capture(1, &sans)); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(mono, sans) {
+		t.Fatal("the text did not change when the app restored the sans font")
+	}
+	app.Options.MonoFamily = "invalid\x00name"
+	if err := Replay(app); err == nil {
+		t.Fatal("Rune accepted an invalid font name")
+	}
+}
 
 func TestNativeOptionsAndActions(t *testing.T) {
 	var host *Host

@@ -18,6 +18,8 @@ type Options struct {
 	MinWidth, MinHeight  float32 `json:"-"`
 	TitlebarHeight       float32 `json:"-"`
 	DisableFontSmoothing bool    `json:"-"`
+	// Native CSS font family lists. Empty values keep Rune's defaults.
+	SansFamily, MonoFamily string `json:"-"`
 }
 
 type EventType string
