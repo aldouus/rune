@@ -5,27 +5,23 @@ package main
 import (
 	"testing"
 
-	ui "github.com/anomalyco/rune/go"
+	"github.com/anomalyco/rune/go"
+	"github.com/anomalyco/rune/go/ui"
 )
 
 func TestCounter(t *testing.T) {
-	app := counter()
-	handle := app.OnEvent
-	var presses int
-	var value string
-	app.OnEvent = func(h *ui.Host, e ui.Event) error {
-		if e.Type == ui.Press {
-			presses++
-		}
-		if e.Type == ui.Submit {
-			value = e.Value
-		}
-		return handle(h, e)
-	}
-	if err := ui.Replay(app, ui.Click(button), ui.Frame(0), ui.Click(name), ui.Type("Rune"), ui.Frame(0), ui.Enter(), ui.Frame(0), ui.Click(button), ui.Frame(0)); err != nil {
+	c := &Counter{greeting: "Hello, Go"}
+	var r ui.Renderer
+	app, err := r.App(rune.Options{Width: 440, Height: 440}, c.View)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if presses != 2 || value != "Rune" {
-		t.Fatalf("presses=%d value=%q", presses, value)
+	press := rune.Click(r.ID("add"))
+	if err := rune.Replay(app, press, rune.Frame(0), rune.Click(r.ID("name")), rune.Type(" Rune "),
+		rune.Frame(0), rune.Enter(), rune.Frame(0), press, rune.Frame(0)); err != nil {
+		t.Fatal(err)
+	}
+	if c.Count != 2 || c.Name != " Rune " || c.greeting != "Hello, Rune" {
+		t.Fatalf("counter: %+v", c)
 	}
 }

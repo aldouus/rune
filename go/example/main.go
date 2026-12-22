@@ -7,7 +7,7 @@ import (
 	"os"
 	"runtime"
 
-	ui "github.com/anomalyco/rune/go"
+	"github.com/anomalyco/rune/go"
 )
 
 func init() {
@@ -17,7 +17,11 @@ func init() {
 }
 
 func main() {
-	if err := ui.Run(counter()); err != nil {
+	app, err := counter()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := rune.Run(app); err != nil {
 		log.Fatal(err)
 	}
 	// TinyGo needs an explicit exit when main returns from a JS callback.

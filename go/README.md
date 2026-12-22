@@ -63,54 +63,70 @@ go mod edit -replace=github.com/anomalyco/rune/go=../rune/go
 
 Adjust the relative path to your checkout. Build the Rust archive there first.
 
+Import `go/ui` to describe the view. Keep the state and event handlers in Go.
+
 ```go
 package main
 
 import (
-    "errors"
-    "fmt"
     "log"
     "runtime"
+    "strconv"
 
-    ui "github.com/anomalyco/rune/go"
+    "github.com/anomalyco/rune/go"
+    "github.com/anomalyco/rune/go/ui"
 )
 
 func init() { runtime.LockOSThread() }
 
+type Counter struct {
+    Count int
+}
+
+func (c *Counter) Increment() { c.Count++ }
+
+func (c *Counter) View() ui.Element {
+    return ui.Column(
+        ui.Text(strconv.Itoa(c.Count)).FontSize(36).Bold().Status(),
+        ui.Button("Add one", c.Increment).
+            Size(140, 40).Radius(8).Background("#4942c8").Color("#ffffff"),
+    ).FullSize().Center().Gap(16)
+}
+
 func main() {
-    taps := 0
-    err := ui.Run(ui.App{
-        Options: ui.Options{Title: "Counter", Width: 320, Height: 200},
-        Initial: ui.Patch{
-            ui.Create(1, ui.Box, ui.Props{
-                "on_press": true, "role": "button", "label": "Add one",
-                "align_items": "center", "justify": "center",
-            }),
-            ui.Create(2, ui.Text, ui.Props{"text": "Tap here"}),
-            ui.AppendChild(1, 2), ui.SetRoot(1),
-        },
-        OnEvent: func(h *ui.Host, e ui.Event) error {
-            switch e.Type {
-            case ui.Press:
-                taps++
-                return h.Apply(ui.Patch{ui.SetText(2, fmt.Sprint(taps))})
-            case ui.Error:
-                return errors.New(e.Message)
-            }
-            return nil
-        },
-    })
+    c := &Counter{}
+    app, err := ui.NewApp(rune.Options{Title: "Counter", Width: 320, Height: 200}, c.View)
     if err != nil {
+        log.Fatal(err)
+    }
+    if err := rune.Run(app); err != nil {
         log.Fatal(err)
     }
 }
 ```
 
-Call `Run` from the main goroutine on desktop.
+Call `rune.Run` from the main goroutine on desktop.
 Keep the main goroutine on the initial OS thread from `init`.
 Rune owns the platform loop until the window closes.
 
-### Update the view
+### Update a declarative view
+
+`ui.NewApp` calls the view once at startup and again after each handled event.
+Rune sends only the changes to the retained tree. A new handler can replace the previous handler without a layout update.
+
+- Compose views with ordinary Go functions. Modifiers return a new element. Use `list.Add(row)` to build a variable-length list.
+- Return `ui.Element{}` for an optional child. The other children keep their positions.
+- Use `.Named(key)` for items that can move. Each key must be unique in the current view. A key and kind preserve identity across parents.
+- Use `ui.TextField("Name", &c.Name).OnSubmit(c.Submit)` to bind a string. Use `ui.Input(placeholder, value, change)` for custom editing logic.
+- Use `ui.Button(label, action)` for a focusable button. Its text modifiers style the caption.
+
+For worker updates, keep one `ui.Renderer` per window. Use its zero value.
+Assign the first result of `renderer.Render(view())` to `rune.App.Initial`.
+Call `renderer.Handle(event)` for input. After an event or a worker changes the model, call `renderer.Render(view())` again.
+Check the error and send the patch with `host.Apply` before the next event.
+Serialize model changes, rendering and dispatch. Use `renderer.ID(key)` for focus and scroll requests.
+
+### Use the low-level patch API
 
 Use stable numeric IDs. Send one patch for each state change.
 Rune validates the operations together. A failed patch leaves the last valid tree intact.
@@ -136,14 +152,14 @@ Omit a property to keep it. Use `false` to reset a boolean.
 ### Draw rich text, images, and paths
 
 ```go
-pixels, err := ui.NewPixels(decodedImage)
+pixels, err := rune.NewPixels(decodedImage)
 if err != nil { return err }
-ops := ui.Patch{
-    ui.Create(20, ui.Image, ui.Props{"pixels": pixels, "image_fit": "fit", "w": 80, "h": 80}),
-    ui.Create(21, ui.Vector, ui.Props{"w": 20, "h": 20, "paths": []ui.Path{
+ops := rune.Patch{
+    rune.Create(20, rune.Image, rune.Props{"pixels": pixels, "image_fit": "fit", "w": 80, "h": 80}),
+    rune.Create(21, rune.Vector, rune.Props{"w": 20, "h": 20, "paths": []rune.Path{
         {D: "M4 12L10 18L20 6", Stroke: "#28bc60", Width: 2},
     }}),
-    ui.Create(22, ui.Text, ui.Props{"wrap_text": true, "spans": []ui.Span{
+    rune.Create(22, rune.Text, rune.Props{"wrap_text": true, "spans": []rune.Span{
         {Text: "Read ", Weight: 600},
         {Text: "more", Link: "details", Color: "#3694ff"},
     }}),
@@ -166,8 +182,8 @@ Rune retains the row descriptions and only builds the visible range and a buffer
 It remembers measured heights by ID. Use `ScrollIntoView` to reveal an unmounted row.
 
 ```go
-ui.Create(1, ui.Col, ui.Props{"w_full": true, "h_full": true, "scroll": "vertical", "on_scroll": true, "on_viewport": true})
-ui.Create(2, ui.Col, ui.Props{"w_full": true, "virtual_row_height": 44})
+rune.Create(1, rune.Col, rune.Props{"w_full": true, "h_full": true, "scroll": "vertical", "on_scroll": true, "on_viewport": true})
+rune.Create(2, rune.Col, rune.Props{"w_full": true, "virtual_row_height": 44})
 ```
 
 Set `on_scroll` on the scrolling container to receive `Scroll` events.
@@ -208,15 +224,15 @@ Use a `transition` to describe how the node enters and leaves the tree.
 Ask Rune to animate the entire patch with `Animate()`. Use `Instant()` to skip motion.
 
 ```go
-tile := ui.Props{
-    "motion": ui.Spring{Duration: 0.3},
-    "transition": ui.Transition{Fade: true, Y: 12},
-    "shadow": ui.Shadow{Y: 2, Blur: 10, Color: "#00000022"},
+tile := rune.Props{
+    "motion": rune.Spring{Duration: 0.3},
+    "transition": rune.Transition{Fade: true, Y: 12},
+    "shadow": rune.Shadow{Y: 2, Blur: 10, Color: "#00000022"},
     "press_scale": 0.97, "hover_fill": "#334455", "press_fill": "#223344",
 }
 // After creating the tile with these properties, move it to the right.
-err := host.Apply(ui.Patch{
-    ui.Animate(), ui.PatchProps(2, ui.Props{"offset": [2]float32{80, 0}}),
+err := host.Apply(rune.Patch{
+    rune.Animate(), rune.PatchProps(2, rune.Props{"offset": [2]float32{80, 0}}),
 })
 ```
 
@@ -254,7 +270,7 @@ Use `on_key` to observe other keys. Rune skips ordinary key reports while a text
   Only commit a change on `End`. Restore the previous value on `Cancel`.
 - Set `modal` to contain focus and receive `Dismiss` when the user clicks outside the node or presses Escape.
 - Set `window_drag` on a region that moves a desktop window. Use `checked` or `selected` for accessibility state.
-- Set `on_back` on the root to handle system back gestures. Only commit navigation when `Gesture.Phase == ui.End`.
+- Set `on_back` on the root to handle system back gestures. Only commit navigation when `Gesture.Phase == rune.End`.
 - Set `on_lifecycle` on the root to receive `WindowFocus`, `Visibility`, `Network`, and `OpenURL` events.
   Read the state from `Active` and the URL from `Target`.
 
@@ -326,7 +342,7 @@ In Replay, `ResolveSaveFile(path)` replaces the file at a test path. Use a tempo
 
 ### Store credentials and verify the user
 
-Use `ui.CredentialStore{Service: "org.example.notes"}` on a worker goroutine.
+Use `rune.CredentialStore{Service: "org.example.notes"}` on a worker goroutine.
 Call `Write(account, secret)`, `Read(account)`, and `Delete(account)` with the same account name.
 An absent account returns a nil slice and no error. Clear the returned bytes after use.
 Headless runs and `RUNE_CREDENTIALS=memory` use process memory. Check `Persistent()` before saving data that must survive a restart.
@@ -433,10 +449,10 @@ Use `Check(func() error { ... })` to run an assertion between steps.
 
 ```go
 var screen []byte
-var button ui.Bounds
-err := ui.Replay(app,
-    ui.SetViewport(ui.Viewport{Width: 390, Height: 844, Scale: 2, SafeArea: [4]float32{47, 0, 34, 0}}),
-    ui.Settle(), ui.Inspect(2, &button), ui.Capture(1, &screen))
+var button rune.Bounds
+err := rune.Replay(app,
+    rune.SetViewport(rune.Viewport{Width: 390, Height: 844, Scale: 2, SafeArea: [4]float32{47, 0, 34, 0}}),
+    rune.Settle(), rune.Inspect(2, &button), rune.Capture(1, &screen))
 ```
 
 The capture contains the requested subtree at physical resolution. Pass the root ID to capture the entire view.

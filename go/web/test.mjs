@@ -35,9 +35,14 @@ install(class {
     assert.equal(command.cmd, "patch");
     commands.push(command.ops);
     switch (commands.length) {
-      case 1: this.receive('{"type":"press","id":5}'); break;
-      case 2: this.receive('{"type":"input","id":4,"value":"Go","seq":9007199254740993}'); break;
-      case 3: this.receive('{"type":"submit","id":4,"value":"Rune"}'); break;
+      case 1: {
+        const id = key => command.ops.find(op => op.op === "create" && op.key === key).id;
+        this.field = id("name");
+        this.receive(JSON.stringify({ type: "press", id: id("add") }));
+        break;
+      }
+      case 2: this.receive(`{"type":"input","id":${this.field},"value":"Go","seq":9007199254740993}`); break;
+      case 3: this.receive(JSON.stringify({ type: "submit", id: this.field, value: "Rune" })); break;
       case 4: this.receive('{"type":"unmounted"}'); break;
     }
     return true;
