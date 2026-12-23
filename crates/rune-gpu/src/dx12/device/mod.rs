@@ -20,9 +20,9 @@ use crate::dx12::command::{Dx12CommandEncoder, Dx12QuerySet};
 use crate::dx12::descriptor_heap::{DescriptorHeapStats, DescriptorHeaps};
 use crate::dx12::pipeline::{
     Dx12BindGroup, Dx12BindGroupDescriptor, Dx12BindGroupLayout, Dx12ComputePipeline,
-    Dx12ComputePipelineDescriptor, Dx12PipelineCache, Dx12PipelineLayout,
+    Dx12ComputePipelineDescriptor, Dx12ComputePipelineRef, Dx12PipelineCache, Dx12PipelineLayout,
     Dx12PipelineLayoutDescriptor, Dx12RenderPipeline, Dx12RenderPipelineDescriptor,
-    PipelineCacheIdentity,
+    Dx12RenderPipelineRef, PipelineCacheIdentity, RootSignatureCache,
 };
 use crate::dx12::shader::{Dx12ShaderModule, ShaderError};
 use crate::dx12::sync::Dx12SyncState;
@@ -53,6 +53,7 @@ pub struct Dx12Device {
     pub(crate) allocator: Arc<Dx12MemoryAllocator>,
     pub(crate) sync: Arc<Dx12SyncState>,
     pub(crate) cmd_sigs: Arc<OnceLock<CommandSignatures>>,
+    pub(crate) root_signatures: Arc<RootSignatureCache>,
     pub(crate) error_hub: Arc<ErrorHub>,
     pub(crate) counters: Arc<Dx12Counters>,
 }
@@ -99,13 +100,15 @@ impl Dx12Device {
 
     pub fn destroy(&self) {
         self.sync.trim_unused();
+        self.root_signatures.trim_unused();
         self.error_hub.destroy();
     }
 
-    /// Drops idle pooled command allocators, closed command lists, and excess recycled upload slabs
-    /// without touching in-flight GPU submissions.
+    /// Drops idle pooled command allocators, closed command lists, excess recycled upload slabs,
+    /// and expired cached root-signature entries without touching in-flight GPU submissions.
     pub fn trim_unused(&self) {
         self.sync.trim_unused();
+        self.root_signatures.trim_unused();
     }
 
     pub fn record_error(&self, err: types::Error) {
@@ -291,7 +294,7 @@ impl Dx12Device {
         &self,
         desc: &Dx12PipelineLayoutDescriptor<'_>,
     ) -> Result<Dx12PipelineLayout, Dx12Error> {
-        Dx12PipelineLayout::new(&self.raw, &self.lib, desc)
+        Dx12PipelineLayout::new(&self.raw, &self.lib, &self.root_signatures, desc)
     }
 
     /// Stable adapter and driver identity encoded inside `RUNEDXC1` pipeline cache headers.
@@ -351,6 +354,15 @@ impl Dx12Device {
         Dx12RenderPipeline::new_with_cache(&self.raw, desc, cache)
     }
 
+    pub(crate) fn create_render_pipeline_cached_ref(
+        &self,
+        desc: &Dx12RenderPipelineRef<'_>,
+        cache: Option<&Dx12PipelineCache>,
+    ) -> Result<Dx12RenderPipeline, Dx12Error> {
+        self.check_pipeline_cache_device(cache)?;
+        Dx12RenderPipeline::new_with_cache_ref(&self.raw, desc, cache)
+    }
+
     pub fn create_compute_pipeline(
         &self,
         desc: &Dx12ComputePipelineDescriptor<'_>,
@@ -365,6 +377,15 @@ impl Dx12Device {
     ) -> Result<Dx12ComputePipeline, Dx12Error> {
         self.check_pipeline_cache_device(cache)?;
         Dx12ComputePipeline::new_with_cache(&self.raw, desc, cache)
+    }
+
+    pub(crate) fn create_compute_pipeline_cached_ref(
+        &self,
+        desc: &Dx12ComputePipelineRef<'_>,
+        cache: Option<&Dx12PipelineCache>,
+    ) -> Result<Dx12ComputePipeline, Dx12Error> {
+        self.check_pipeline_cache_device(cache)?;
+        Dx12ComputePipeline::new_with_cache_ref(&self.raw, desc, cache)
     }
 
     pub fn create_command_encoder(
@@ -434,6 +455,7 @@ impl Dx12Device {
             && published >= last_submitted
             && !self.sync.has_pending_or_active_callbacks_le(last_submitted)
         {
+            self.sync.finish_pending_trim();
             Ok(types::PollStatus::QueueEmpty)
         } else if wait_target.is_some() {
             Ok(types::PollStatus::WaitSucceeded)

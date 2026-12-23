@@ -53,6 +53,84 @@ pub use unicode::Whitespace;
 
 pub use rune_text_types::engine_types::*;
 
+/// Counts adjacent `BidiLevel` transitions via borrow-free 8-byte SWAR (zero `unsafe`).
+#[inline]
+pub(super) fn count_level_transitions(levels: &[BidiLevel]) -> usize {
+    if levels.len() <= 1 {
+        return 0;
+    }
+    const LO7F: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut count = 0_usize;
+    let mut prev = levels[0].to_u8();
+    let mut chunks = levels[1..].chunks_exact(8);
+    for c in &mut chunks {
+        let cur = u64::from_le_bytes([
+            c[0].to_u8(),
+            c[1].to_u8(),
+            c[2].to_u8(),
+            c[3].to_u8(),
+            c[4].to_u8(),
+            c[5].to_u8(),
+            c[6].to_u8(),
+            c[7].to_u8(),
+        ]);
+        let diff = cur ^ ((cur << 8) | u64::from(prev));
+        let nz = ((diff & LO7F) + LO7F) | diff;
+        count += (nz & HI).count_ones() as usize;
+        prev = c[7].to_u8();
+    }
+    for &lvl in chunks.remainder() {
+        let b = lvl.to_u8();
+        count += usize::from(b != prev);
+        prev = b;
+    }
+    count
+}
+
+/// Counts distinct active `font_query` and `(font_query, font_size, variations)` entries (capped at 8).
+#[inline]
+fn estimate_face_and_metric_counts(flattened: &spans::FlattenedSpans<'_, '_>) -> (usize, usize) {
+    let (mut faces, mut metrics, mut seen_len) = (0_usize, 0_usize, 0_usize);
+    let mut seen = [0_usize; 8];
+    for run in flattened.runs {
+        if run.char_range.is_empty() {
+            continue;
+        }
+        let si = run.style_index as usize;
+        if seen[..seen_len].contains(&si) {
+            continue;
+        }
+        let style = &flattened.styles[si];
+        let (mut same_face, mut same_metrics) = (false, false);
+        for &psi in &seen[..seen_len] {
+            let ps = &flattened.styles[psi];
+            if ps.same_font_query_as(style) {
+                same_face = true;
+                if ps.font_size.to_bits() == style.font_size.to_bits()
+                    && ps.variations == style.variations
+                {
+                    same_metrics = true;
+                    break;
+                }
+            }
+        }
+        if !same_face {
+            faces += 1;
+        }
+        if !same_metrics {
+            metrics += 1;
+            if seen_len < seen.len() {
+                seen[seen_len] = si;
+                seen_len += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    (faces.min(8), metrics.min(8))
+}
+
 /// Extracts scaled metrics from `rune_font::ScaledMetrics` matching HarfBuzz / Parley defaults.
 pub(crate) fn font_metrics_from_scaled(metrics: &rune_font::ScaledMetrics, font_size: f32) -> FontMetrics {
     let fallback_size = font_size / 18.0;
@@ -438,8 +516,8 @@ impl EngineScratch {
             Some(text.len()),
             "shape_analyzed_paragraph requires analyze_paragraph for the same text",
         );
-        let char_count = self.analysis.char_info().len();
-        let flattened = spans::flatten_spans_analyzed(
+        let char_count = self.analysis.char_len();
+        let (mut flattened, lazy_styles) = spans::flatten_spans_analyzed_lazy(
             text,
             char_count,
             default_span,
@@ -448,7 +526,7 @@ impl EngineScratch {
         );
         debug_assert!(
             flattened.char_style_indices.is_empty()
-                || self.analysis.char_info().len() == flattened.char_style_indices.len(),
+                || char_count == flattened.char_style_indices.len(),
             "analysis char count must match flattened text char count",
         );
         let (mut builder, recycled_arc, recycled_boxes, recycled_items) =
@@ -464,38 +542,45 @@ impl EngineScratch {
         if !text.is_empty() {
             if recycled_arc.is_none() {
                 builder.clusters.reserve_exact(char_count);
-                if !flattened.char_style_indices.is_empty() {
+                if !flattened.char_style_indices.is_empty() || lazy_styles.is_some() {
                     builder.expected_clusters = char_count as u32;
                 }
                 let levels = self.analysis.bidi_levels();
-                let mut est_runs = 0_usize;
-                let mut prev: Option<(u32, &SpanInput<'_>, BidiLevel)> = None;
-                for run in flattened.runs {
-                    if run.char_range.is_empty() {
-                        continue;
+                let est_runs = if !flattened.has_multiple_styles
+                    && levels.is_empty()
+                    && inline_boxes.is_empty()
+                {
+                    usize::from(flattened.runs.first().is_some_and(|r| !r.char_range.is_empty()))
+                } else {
+                    let mut n = 0_usize;
+                    let mut prev: Option<(u32, &SpanInput<'_>, BidiLevel)> = None;
+                    for run in flattened.runs {
+                        if run.char_range.is_empty() {
+                            continue;
+                        }
+                        let style = &flattened.styles[run.style_index as usize];
+                        let (first_lvl, last_lvl) = if levels.len() >= run.char_range.end {
+                            let run_levels = &levels[run.char_range.clone()];
+                            n += count_level_transitions(run_levels);
+                            (run_levels[0], run_levels[run_levels.len() - 1])
+                        } else {
+                            let lvl = self.analysis.paragraph_level();
+                            (lvl, lvl)
+                        };
+                        if prev.is_none_or(|(psi, ps, pl)| {
+                            pl != first_lvl
+                                || (psi != run.style_index
+                                    && (!ps.same_shaping_as(style) || !ps.same_font_query_as(style)))
+                        }) {
+                            n += 1;
+                        }
+                        prev = Some((run.style_index, style, last_lvl));
                     }
-                    let style = &flattened.styles[run.style_index as usize];
-                    let (first_lvl, last_lvl) = if levels.len() >= run.char_range.end {
-                        let run_levels = &levels[run.char_range.clone()];
-                        est_runs += run_levels.windows(2).filter(|w| w[0] != w[1]).count();
-                        (run_levels[0], run_levels[run_levels.len() - 1])
-                    } else {
-                        let lvl = self.analysis.paragraph_level();
-                        (lvl, lvl)
-                    };
-                    if prev.is_none_or(|(psi, ps, pl)| {
-                        pl != first_lvl
-                            || (psi != run.style_index
-                                && (!ps.same_shaping_as(style) || !ps.same_font_query_as(style)))
-                    }) {
-                        est_runs += 1;
-                    }
-                    prev = Some((run.style_index, style, last_lvl));
-                }
-                est_runs += inline_boxes
-                    .iter()
-                    .filter(|b| !b.is_transparent_overlay() && b.index > 0 && b.index < text.len())
-                    .count();
+                    n + inline_boxes
+                        .iter()
+                        .filter(|b| !b.is_transparent_overlay() && b.index > 0 && b.index < text.len())
+                        .count()
+                };
                 builder.runs.reserve_exact(est_runs);
                 builder.run_style_indices.reserve_exact(est_runs);
                 if self.analysis.l1_count > 0 {
@@ -507,12 +592,21 @@ impl EngineScratch {
                 if !flattened.has_multiple_styles {
                     builder.faces.reserve_exact(1);
                     builder.font_metrics.reserve_exact(1);
+                } else {
+                    let (est_faces, est_metrics) = estimate_face_and_metric_counts(&flattened);
+                    if est_faces > 0 {
+                        builder.faces.reserve_exact(est_faces);
+                    }
+                    if est_metrics > 0 {
+                        builder.font_metrics.reserve_exact(est_metrics);
+                    }
                 }
             }
-            self.shaper.shape_into(
+            self.shaper.shape_into_mut(
                 text,
-                &self.analysis,
-                &flattened,
+                &mut self.analysis,
+                &mut flattened,
+                lazy_styles,
                 inline_boxes,
                 collection,
                 &mut builder,
@@ -657,6 +751,7 @@ impl EngineScratch {
         self.shaper.clear_caches();
         self.analysis.clear();
         self.analysis.info.shrink_to(0);
+        self.analysis.fast_flags.shrink_to(0);
         self.analysis.levels.shrink_to(0);
         self.analysis.para_levels.shrink_to(0);
         self.analysis.para_byte_levels.shrink_to(0);

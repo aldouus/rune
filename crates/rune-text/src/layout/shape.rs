@@ -33,6 +33,10 @@ const LINE_BREAK_CONFIG: LineBreakConfig = LineBreakConfig {
 /// Cache key discriminator mixed in when `text-wrap: pretty` is active.
 const PRETTY_KEY_MASK: u64 = 0x7072_6574_7479_0001;
 
+/// Indices of the sans and mono `Route::Emoji` stacks in [`ShapeScratch::stacks`].
+const ROUTE_EMOJI_SANS_STACK: usize = 2;
+const ROUTE_EMOJI_MONO_STACK: usize = ROUTE_EMOJI_SANS_STACK + 1;
+
 /// Invisible zero-width Unicode formatting controls (all 12 bidi controls plus sibling
 /// standalone `Cf` default-ignorable controls that form their own grapheme cluster).
 pub(super) fn is_zero_width_format_control(c: char) -> bool {
@@ -151,6 +155,7 @@ fn predict_stack_dw_face(
 }
 
 /// `sys_ids` must be sorted in ascending `FamilyId` order.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn predict_windows_weights_and_bold(
     fonts: &Collection,
@@ -161,23 +166,26 @@ fn predict_windows_weights_and_bold(
     resolved_families: &[(Range<usize>, super::shape_styles::FamilyStack)],
     resolved_scripts: &[(Range<usize>, super::shape_styles::FamilyStack)],
     routed: &[(Range<usize>, usize)],
+    extra_emoji_routed: &[(Range<usize>, usize)],
     pua_routed: &[(Range<usize>, usize)],
     style: TextStyle,
     sans: &[FontFamilyName<'static>],
     mono: &[FontFamilyName<'static>],
     cuts: &mut Vec<usize>,
-) -> (Vec<(Range<usize>, f32)>, Vec<Range<usize>>) {
+    pre_bold_ranges: &mut Vec<Range<usize>>,
+) -> Vec<(Range<usize>, f32)> {
+    pre_bold_ranges.clear();
     if text.is_empty() || sys_ids.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
     let mut pre_weights: Vec<(Range<usize>, f32)> = Vec::new();
-    let mut pre_bold_ranges: Vec<Range<usize>> = Vec::new();
     let simple = spans
         .iter()
         .all(|s| !(s.start < s.end && (s.mono || s.italic || s.weight.is_some())))
         && resolved_families.is_empty()
         && resolved_scripts.is_empty()
         && routed.is_empty()
+        && extra_emoji_routed.is_empty()
         && pua_routed.is_empty();
     if simple {
         let (w_ov, needs_bold) = predict_stack_dw_face(fonts, sys_ids, sans, style.weight, style.italic);
@@ -186,7 +194,11 @@ fn predict_windows_weights_and_bold(
     } else {
         let len = text.len();
         let routed_map = SpanMap::new(
-            routed.iter().chain(pua_routed.iter()).map(|(r, _)| (r.start.min(len)..r.end.min(len), ())),
+            routed
+                .iter()
+                .chain(extra_emoji_routed.iter())
+                .chain(pua_routed.iter())
+                .map(|(r, _)| (r.start.min(len)..r.end.min(len), ())),
         );
         let script_map = SpanMap::new(resolved_scripts.iter().enumerate().map(|(i, (r, _))| (r.start.min(len)..r.end.min(len), i)));
         let family_map = SpanMap::new(resolved_families.iter().enumerate().map(|(i, (r, _))| (r.start.min(len)..r.end.min(len), i)));
@@ -208,7 +220,10 @@ fn predict_windows_weights_and_bold(
         }
         for (r, _) in resolved_families { cuts.push(r.start.min(len)); cuts.push(r.end.min(len)); }
         for (r, _) in resolved_scripts { cuts.push(r.start.min(len)); cuts.push(r.end.min(len)); }
-        for (r, _) in routed.iter().chain(pua_routed.iter()) { cuts.push(r.start.min(len)); cuts.push(r.end.min(len)); }
+        for (r, _) in routed.iter().chain(extra_emoji_routed.iter()).chain(pua_routed.iter()) {
+            cuts.push(r.start.min(len));
+            cuts.push(r.end.min(len));
+        }
         rune_core::sort::sort_usize(cuts);
         cuts.dedup();
         for win in cuts.windows(2) {
@@ -236,7 +251,7 @@ fn predict_windows_weights_and_bold(
             }
         }
     }
-    (pre_weights, pre_bold_ranges)
+    pre_weights
 }
 
 impl TextSystem {
@@ -472,6 +487,7 @@ impl TextSystem {
         l
     }
 
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn try_rebreak_cached(
         &mut self,
@@ -498,12 +514,21 @@ impl TextSystem {
         // 1. Check plain single-line width-widening reuse and existing Stage-1 `Arc<ShapedParagraph>` via `shape_index`.
         let mut removed = None;
         let (shaped, mut l, source) = if let Some(&prev) = self.shape_index.get(&shape_key)
-            && let Some(entry) = self.layouts.get_mut(&prev)
+            && let Some((entry, intervals)) = self.layouts.get_mut_with_intervals(&prev)
         {
             if spec.redacted {
                 entry.value.redacted.set(true);
             }
-            if plain_single && entry.fits_single_line(max_width) {
+            if plain_single
+                && (entry.fits_single_line(max_width)
+                    || (!pretty
+                        && entry.value.alignment == Alignment::Start
+                        && max_width.is_some_and(|mw| {
+                            mw.is_finite()
+                                && mw > 0.0
+                                && intervals.is_some_and(|iv| iv.contains(prev, mw))
+                        })))
+            {
                 let (was_used, was_promoted, cost) = (entry.used, entry.is_promoted(), entry.cost);
                 entry.touch(g);
                 if max_width.is_some() {
@@ -603,6 +628,12 @@ impl TextSystem {
         if spec.redacted {
             target.redacted.set(true);
         }
+        // `split_moved_stage1` checked `old.cost >= l_base + s_cost` against pre-drop `l_base`;
+        // in-place re-break drops `Box<InlineGlyphStorage>` via `invalidate_inline_glyphs`, so
+        // exclude its bytes from `stage2_floor` to prevent a `+k * I` ratchet across resize+paint.
+        if let Source::Moved(_, _, stage2_floor, _, _) = &mut source {
+            *stage2_floor = stage2_floor.saturating_sub(target.inline_glyphs_heap_bytes());
+        }
         let eligible_for_rebreak = !fit
             && !pretty
             && !indented
@@ -665,6 +696,9 @@ impl TextSystem {
             .with_owned_stage1(cap, owned_s1),
         };
         self.layouts.insert(key, entry);
+        if plain_single && !pretty && max_width.is_some_and(|w| w.is_finite() && w > 0.0) {
+            self.layouts.record_break_interval(key, &l, spec.content, spec.wrap_anywhere);
+        }
         self.layouts.prime_l1(key, g, &l);
         if max_width.is_some_and(|w| w > 0.0) || !matches!(source, Source::Pooled(..)) {
             self.shape_index.insert(shape_key, key);

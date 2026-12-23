@@ -97,6 +97,12 @@ impl Host {
                     WakeEvent::ExcludeFromCapture(_, exclude) => {
                         self.set_exclude_from_capture(exclude)
                     }
+                    WakeEvent::ClickThrough(_, click_through) => {
+                        self.set_click_through(click_through)
+                    }
+                    WakeEvent::CollectionBehavior(_, behavior) => {
+                        self.set_collection_behavior(behavior)
+                    }
                     WakeEvent::ColorScheme(_, scheme) => self.set_color_scheme(scheme),
                     WakeEvent::ResizeAnchor(_, anchor) => self.set_resize_anchor(anchor),
                     WakeEvent::SizeLimits(_, limits) => self.set_size_limits(limits),
@@ -125,10 +131,6 @@ impl Host {
                 return;
             };
             if self.life.finished() || event_loop.exiting() || !self.life.uncovered() {
-                return;
-            }
-            if self.can_skip_host_draw_for_metal_pose_lease() {
-                self.drain_frame_presented();
                 return;
             }
             if let Some(w) = self.win.as_mut() {
@@ -183,11 +185,6 @@ impl Host {
             // `Windows::user_event` coalesces and defers `DisplayTick` to `about_to_wait` so
             // same-turn input and wake events land in the current tick before drawing here.
             WakeEvent::DisplayTick(_) => {
-                #[cfg(target_os = "macos")]
-                if self.can_skip_host_draw_for_metal_pose_lease() {
-                    self.drain_frame_presented();
-                    return;
-                }
                 #[cfg(target_os = "macos")]
                 self.sync_macos_full_screen_if_changed();
                 #[cfg(target_os = "macos")]
@@ -250,31 +247,23 @@ impl Host {
                 self.set_logical_position(event_loop, position)
             }
             WakeEvent::OuterFrame(_, position, size) => {
-                #[cfg(target_os = "macos")]
-                self.revoke_metal_pose_lease();
                 self.set_outer_frame(event_loop, position, size);
             }
             WakeEvent::Zoom(_) => {
-                #[cfg(target_os = "macos")]
-                self.revoke_metal_pose_lease();
                 self.zoom();
             }
             WakeEvent::Place(_, place) => {
-                #[cfg(target_os = "macos")]
-                self.revoke_metal_pose_lease();
                 self.place(event_loop, *place);
             }
             WakeEvent::Level(_, on) => self.set_always_on_top(event_loop, on),
             WakeEvent::ExcludeFromCapture(_, exclude) => self.set_exclude_from_capture(exclude),
+            WakeEvent::ClickThrough(_, click_through) => self.set_click_through(click_through),
+            WakeEvent::CollectionBehavior(_, behavior) => self.set_collection_behavior(behavior),
             WakeEvent::ColorScheme(_, scheme) => self.set_color_scheme(scheme),
             WakeEvent::WindowBackdrop(_, backdrop) => {
-                #[cfg(target_os = "macos")]
-                self.revoke_metal_pose_lease();
                 self.set_window_backdrop(event_loop, backdrop);
             }
             WakeEvent::WindowTransparent(_, transparent) => {
-                #[cfg(target_os = "macos")]
-                self.revoke_metal_pose_lease();
                 self.set_window_transparent(event_loop, transparent);
             }
             WakeEvent::ResizeAnchor(_, anchor) => self.set_resize_anchor(anchor),

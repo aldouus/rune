@@ -118,6 +118,8 @@ pub struct PinnedState {
     /// `wait_pinned` joins any retired shared worker before GPU teardown.
     #[cfg(not(target_arch = "wasm32"))]
     shared_draining: Vec<Arc<PinnedCoordinator<Vec<Option<rune_gpu::RenderPipeline>>>>>,
+    #[cfg(all(target_os = "windows", any(feature = "uber-shaders", test)))]
+    pub(crate) warp: super::lcd::warp_spatial::WarpSpatialState,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,6 +130,15 @@ impl Drop for PinnedState {
 }
 
 impl PinnedState {
+    /// Marks whether this renderer's adapter is Windows DX12 WARP.
+    #[cfg(all(target_os = "windows", any(feature = "uber-shaders", test)))]
+    #[inline]
+    pub(crate) fn for_warp(is_dx12_warp: bool) -> Self {
+        let mut s = Self::default();
+        s.warp = super::lcd::warp_spatial::WarpSpatialState::for_warp(is_dx12_warp);
+        s
+    }
+
     /// Whether a pinned-pipeline background worker is currently active.
     pub fn is_building(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
@@ -393,7 +404,9 @@ impl Renderer {
         // contends on `wgpu::Device`'s compiler mutex while Frame 1 is encoding/submitting.
         // Cached hits still attach in O(1); direct calls before any `prepare()` (`prepare_seq == 0`)
         // still start immediately.
-        let defer_bg = !self.first_frame_submitted() && self.uploads.prepare_seq > 0;
+        let defer_bg = !(self.avoid_warp_uber_for_spatial() && self.warp_frame_has_spatial())
+            && !self.first_frame_submitted()
+            && self.uploads.prepare_seq > 0;
         #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "linux")))]
         let _ = defer_bg;
         #[cfg(any(target_os = "windows", target_os = "android", target_os = "linux", target_os = "macos"))]
@@ -403,7 +416,7 @@ impl Renderer {
             && self.vertex_entry == "vs"
         {
             let key = PinnedKey { format, precompiled: true, windfoil: true };
-            if self.start_pinned_with(device, key, defer_bg, false, make_pinned_windows) {
+            if self.start_pinned_with(device, key, defer_bg, true, make_pinned_windows) {
                 return;
             }
         }
@@ -611,7 +624,7 @@ fn make_pinned(
     let built = compile_slots(DXBC_PINNED.len(), cancel, |i| {
         let spec = DXBC_PINNED[i];
         dxbc::uber_pinned_slot(device, spec.slot, |shader| {
-            Renderer::pipeline(device, layout, shader, format, "vs", Blend::SourceOver)
+            Renderer::pipeline_with_aux_blend(device, layout, shader, format, "vs", "uber", Some(super::super::blend_state(Blend::SourceOver)))
         })
         .map(|(_, p)| p)
     })?;
@@ -620,7 +633,7 @@ fn make_pinned(
         return None;
     }
     let make_opaque = |shader: &dxbc::Shaders| {
-        Renderer::pipeline_with_blend(device, layout, shader, format, "vs", "uber pinned rect opaque", None)
+        Renderer::pipeline_with_aux_blend(device, layout, shader, format, "vs", "uber pinned rect opaque", None)
     };
     pinned[PINNED_SLOT_RECT_OPAQUE] = dxbc::rect_opaque(device, rect_opaque_wgsl(), &make_opaque)
         .map(|(_, p)| p)
@@ -629,14 +642,14 @@ fn make_pinned(
         return None;
     }
     let make_fast = |shader: &dxbc::Shaders| {
-        Renderer::pipeline_with(
+        Renderer::pipeline_with_aux_blend(
             device,
             layout,
             shader,
             format,
             "vs",
             "uber pinned rect fast",
-            super::super::blend_state(Blend::SourceOver),
+            Some(super::super::blend_state(Blend::SourceOver)),
         )
     };
     pinned[PINNED_SLOT_RECT_FAST] = dxbc::rect_fast(device, rect_fast_wgsl(), &make_fast)
@@ -646,14 +659,14 @@ fn make_pinned(
         return None;
     }
     let make_image_fast = |shader: &dxbc::Shaders| {
-        Renderer::pipeline_with(
+        Renderer::pipeline_with_aux_blend(
             device,
             layout,
             shader,
             format,
             "vs",
             "uber pinned image fast",
-            super::super::blend_state(Blend::SourceOver),
+            Some(super::super::blend_state(Blend::SourceOver)),
         )
     };
     pinned[PINNED_SLOT_IMAGE_FAST] = dxbc::image_fast(device, image_fast_wgsl(), &make_image_fast)

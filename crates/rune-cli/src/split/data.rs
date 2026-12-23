@@ -20,14 +20,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::slice;
 
-use wasmparser::{BinaryReader, Operator, OperatorsReader};
+use wasmparser::{BinaryReader, ExternalKind, Operator, OperatorsReader, RelocationType};
 
 use crate::CliError;
+use crate::args::error_fmt;
 use crate::split::dense::{DenseBitSet, DenseMap, check_dense_index};
 use crate::split::graph::Owner;
-use crate::split::patch::{PatchMaps, patch_data_relocs, write_section, write_sleb128_i64, write_uleb128_u32};
-use crate::split::plan::ModulePlan;
-use crate::split::reloc::{ParsedData, ParsedDataKind, ParsedModule};
+use crate::split::patch::{
+    PatchMaps, patch_data_relocs, sleb128_len, uleb128_len, write_section, write_sleb128_i64,
+    write_streamed_section, write_uleb128_u32,
+};
+use crate::split::plan::{ModulePlan, PlannedExport, PlannedExportTarget, SPLIT_GUARD_PREFIX};
+use crate::split::reloc::{LinkingSymbol, ParsedData, ParsedDataKind, ParsedModule};
 
 /// Maximum empty alignment gap (in bytes) bridged with zero bytes between two `main` active
 /// segments. Matches typical 16-byte SIMD/struct alignment without inflating sparse `.rodata`.
@@ -173,7 +177,37 @@ pub(super) fn coalesce_data_segments(
     EmittedDataGroups { groups, members }
 }
 
-/// Encodes Section 11 (Data) from `groups`, applying `reloc.DATA` patches to every member segment.
+/// Returns the exact encoded Section 11 payload byte length (excluding the section header), or `0`
+/// when `groups` is empty.
+pub(super) fn data_section_payload_len(module: &ParsedModule, groups: &EmittedDataGroups) -> usize {
+    if groups.is_empty() {
+        return 0;
+    }
+    let mut total = uleb128_len(groups.len() as u32);
+    for group in groups.iter() {
+        let members = groups.members(group);
+        let first = &module.data_segments[members[0] as usize];
+        let header = match &first.kind {
+            ParsedDataKind::Passive => 1,
+            ParsedDataKind::Active { memory_index, offset_expr, offset_const } => {
+                let mem = if *memory_index == 0 { 1 } else { 1 + uleb128_len(*memory_index) };
+                let off = match offset_const {
+                    Some(off) => 2 + sleb128_len(i64::from(*off)),
+                    None => offset_expr.len(),
+                };
+                mem + off
+            }
+        };
+        let payload = if members.len() == 1 { first.data.len() } else { group.total_len };
+        total = total
+            .saturating_add(header)
+            .saturating_add(uleb128_len(payload as u32))
+            .saturating_add(payload);
+    }
+    total
+}
+
+/// Streams Section 11 (Data) directly into `out`, applying `reloc.DATA` patches to every member.
 pub(super) fn write_data_section(
     module: &ParsedModule,
     groups: &EmittedDataGroups,
@@ -184,65 +218,59 @@ pub(super) fn write_data_section(
     if groups.is_empty() {
         return Ok(());
     }
-    let mut cap = 5usize;
-    for group in groups.iter() {
-        let members = groups.members(group);
-        let first = &module.data_segments[members[0] as usize];
-        let header = match &first.kind {
-            ParsedDataKind::Passive => 1,
-            ParsedDataKind::Active { memory_index, offset_expr, offset_const } => {
-                let mem = if *memory_index == 0 { 1 } else { 6 };
-                let off = if offset_const.is_some() { 7 } else { offset_expr.len() };
-                mem + off
-            }
-        };
-        let payload = if members.len() == 1 { first.data.len() } else { group.total_len };
-        cap = cap.saturating_add(header).saturating_add(5).saturating_add(payload);
-    }
-    let mut sec = Vec::with_capacity(cap);
-    write_uleb128_u32(groups.len() as u32, &mut sec);
-    for group in groups.iter() {
-        let members = groups.members(group);
-        let first = &module.data_segments[members[0] as usize];
-        match &first.kind {
-            ParsedDataKind::Passive => sec.push(0x01),
-            ParsedDataKind::Active { memory_index, offset_expr, offset_const } => {
-                if *memory_index == 0 {
-                    sec.push(0x00);
-                } else {
-                    sec.push(0x02);
-                    write_uleb128_u32(*memory_index, &mut sec);
-                }
-                if let Some(off) = offset_const {
-                    sec.push(0x41);
-                    write_sleb128_i64(i64::from(*off), &mut sec);
-                    sec.push(0x0B);
-                } else {
-                    sec.extend_from_slice(offset_expr);
+    let exact_payload_len = data_section_payload_len(module, groups);
+    let exact_u32 = u32::try_from(exact_payload_len)
+        .map_err(|_| CliError::new("encoded wasm data section exceeds u32::MAX bytes"))?;
+    let total_bytes = 1usize
+        .checked_add(uleb128_len(exact_u32))
+        .and_then(|n| n.checked_add(exact_payload_len))
+        .ok_or_else(|| CliError::new("encoded wasm data section exceeds address space"))?;
+    out.reserve(total_bytes);
+    write_streamed_section(11, exact_u32, out, |data, sec_payload_start| {
+        write_uleb128_u32(groups.len() as u32, data);
+        for group in groups.iter() {
+            let members = groups.members(group);
+            let first = &module.data_segments[members[0] as usize];
+            match &first.kind {
+                ParsedDataKind::Passive => data.push(0x01),
+                ParsedDataKind::Active { memory_index, offset_expr, offset_const } => {
+                    if *memory_index == 0 {
+                        data.push(0x00);
+                    } else {
+                        data.push(0x02);
+                        write_uleb128_u32(*memory_index, data);
+                    }
+                    if let Some(off) = offset_const {
+                        data.push(0x41);
+                        write_sleb128_i64(i64::from(*off), data);
+                        data.push(0x0B);
+                    } else {
+                        data.extend_from_slice(offset_expr);
+                    }
                 }
             }
-        }
-        if members.len() == 1 {
-            write_uleb128_u32(first.data.len() as u32, &mut sec);
-            append_patched_segment(module, first, patch_maps, func_code_offsets, &mut sec)?;
-            continue;
-        }
-        write_uleb128_u32(group.total_len as u32, &mut sec);
-        let payload_start = sec.len();
-        let mut cursor = group.base_offset;
-        for &d_idx in members {
-            let seg = &module.data_segments[d_idx as usize];
-            let off = active_const_offset(&seg.kind)?;
-            if off > cursor {
-                sec.resize(sec.len() + (off - cursor) as usize, 0);
+            if members.len() == 1 {
+                write_uleb128_u32(first.data.len() as u32, data);
+                append_patched_segment(module, first, patch_maps, func_code_offsets, data)?;
+                continue;
             }
-            append_patched_segment(module, seg, patch_maps, func_code_offsets, &mut sec)?;
-            cursor = off.wrapping_add(seg.data.len() as u32);
+            write_uleb128_u32(group.total_len as u32, data);
+            let payload_start = data.len();
+            let mut cursor = group.base_offset;
+            for &d_idx in members {
+                let seg = &module.data_segments[d_idx as usize];
+                let off = active_const_offset(&seg.kind)?;
+                if off > cursor {
+                    data.resize(data.len() + (off - cursor) as usize, 0);
+                }
+                append_patched_segment(module, seg, patch_maps, func_code_offsets, data)?;
+                cursor = off.wrapping_add(seg.data.len() as u32);
+            }
+            debug_assert_eq!(data.len() - payload_start, group.total_len);
         }
-        debug_assert_eq!(sec.len() - payload_start, group.total_len);
-    }
-    write_section(11, &sec, out);
-    Ok(())
+        debug_assert_eq!(data.len() - sec_payload_start, exact_payload_len);
+        Ok(())
+    })
 }
 
 fn active_const_offset(kind: &ParsedDataKind) -> Result<u32, CliError> {
@@ -358,4 +386,151 @@ fn sort_and_merge_spans(spans: &mut Vec<(u32, u32)>) {
 fn range_is_empty(spans: &[(u32, u32)], start: u32, end: u32) -> bool {
     let pos = spans.partition_point(|&(s, _)| s < end);
     !(pos > 0 && spans[pos - 1].1 > start)
+}
+/// Emits Section 9 (Element) with contiguous active `Table(0)` function runs, an optional
+/// declarative segment for surviving `ref.func` targets, and explicit `ref.null func` runs
+/// when overwriting slots of an imported or explicitly initialized `Table(0)`.
+pub(super) fn write_element_section(
+    mapped_active: &[(u32, u32)],
+    declared: &DenseBitSet,
+    null_elements: &[u32],
+    sec: &mut Vec<u8>,
+    out: &mut Vec<u8>,
+) {
+    if mapped_active.is_empty() && declared.is_empty() && null_elements.is_empty() {
+        return;
+    }
+    let runs = coalesce_element_runs(mapped_active);
+    let null_runs = coalesce_slot_runs(null_elements);
+    sec.clear();
+    write_uleb128_u32((runs.len() + usize::from(!declared.is_empty()) + null_runs.len()) as u32, sec);
+    for (start_slot, range) in runs {
+        sec.extend_from_slice(&[0x00, 0x41]);
+        write_sleb128_i64(start_slot as i32 as i64, sec);
+        sec.push(0x0B);
+        write_uleb128_u32(range.len() as u32, sec);
+        for &(_, mapped) in &mapped_active[range] {
+            write_uleb128_u32(mapped, sec);
+        }
+    }
+    if !declared.is_empty() {
+        sec.extend_from_slice(&[0x03, 0x00]);
+        write_uleb128_u32(declared.len() as u32, sec);
+        for out_idx in declared {
+            write_uleb128_u32(out_idx, sec);
+        }
+    }
+    for (start_slot, len) in null_runs {
+        sec.extend_from_slice(&[0x04, 0x41]);
+        write_sleb128_i64(start_slot as i32 as i64, sec);
+        sec.push(0x0B);
+        write_uleb128_u32(len, sec);
+        for _ in 0..len {
+            sec.extend_from_slice(&[0xD0, 0x70, 0x0B]); // ref.null func; end
+        }
+    }
+    write_section(9, sec, out);
+}
+
+fn coalesce_element_runs(entries: &[(u32, u32)]) -> Vec<(u32, Range<usize>)> {
+    let mut runs: Vec<(u32, Range<usize>)> = Vec::new();
+    for (idx, &(slot, _)) in entries.iter().enumerate() {
+        if let Some((start, range)) = runs.last_mut()
+            && start.checked_add(range.len() as u32) == Some(slot)
+        {
+            range.end = idx + 1;
+            continue;
+        }
+        runs.push((slot, idx..idx + 1));
+    }
+    runs
+}
+
+fn coalesce_slot_runs(slots: &[u32]) -> Vec<(u32, u32)> {
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for &slot in slots {
+        if let Some((start, len)) = runs.last_mut()
+            && start.checked_add(*len) == Some(slot)
+        {
+            *len += 1;
+            continue;
+        }
+        runs.push((slot, 1));
+    }
+    runs
+}
+
+pub(super) fn collect_kept_main_globals(
+    module: &ParsedModule, main_funcs: &[u32], main_data: &[u32],
+    exports: &[PlannedExport], table_init_expr: Option<&[u8]>,
+) -> Result<Vec<u32>, CliError> {
+    let (base, total_def) = (module.num_imported_globals, module.defined_globals.len() as u32);
+    let total = base as usize + module.defined_globals.len();
+    let mut guards = DenseBitSet::new();
+    for exp in &module.exports {
+        if exp.kind == ExternalKind::Global && exp.name.starts_with(SPLIT_GUARD_PREFIX) && exp.index >= base && (exp.index as usize) < total {
+            guards.insert(exp.index);
+        }
+    }
+    if guards.is_empty() { return Ok((0..total_def).map(|i| base + i).collect()); }
+    let (mut kept, mut work, mut min_prunable) = (DenseBitSet::with_capacity_bits(total), Vec::new(), base);
+    let push = |g: u32, kept: &mut DenseBitSet, work: &mut Vec<u32>| {
+        if g >= base && (g as usize) < total && kept.insert(g) { work.push(g); }
+    };
+    for i in 0..total_def {
+        if !guards.contains(base + i) { push(base + i, &mut kept, &mut work); }
+    }
+    for exp in exports {
+        if let PlannedExportTarget::Global(g) = exp.target { push(g, &mut kept, &mut work); }
+    }
+    for &f in main_funcs {
+        let Some(off) = module.defined_func_offset(f) else { continue };
+        let body = &module.bodies[off];
+        for &g in module.edges.used_globals(&body.used_globals) { push(g, &mut kept, &mut work); }
+        for r in &body.relocs {
+            if let Some(g) = global_reloc_target(module, r.entry.ty, r.entry.index) { push(g, &mut kept, &mut work); }
+        }
+    }
+    // Dynamic active data offsets and table init exprs are copied verbatim without global remapping,
+    // so pin every defined global at or below any defined global they read to avoid shifting indices.
+    let mut raw_exprs: Vec<(&[u8], bool)> = table_init_expr.into_iter().map(|e| (e, true)).collect();
+    for &d in main_data {
+        let seg = &module.data_segments[d as usize];
+        for r in &seg.relocs {
+            if let Some(g) = global_reloc_target(module, r.entry.ty, r.entry.index) { push(g, &mut kept, &mut work); }
+        }
+        if let ParsedDataKind::Active { offset_expr, offset_const, .. } = &seg.kind {
+            raw_exprs.push((offset_expr.as_slice(), offset_const.is_none()));
+        }
+    }
+    for (expr, unremapped) in raw_exprs {
+        visit_const_expr_globals(expr, 0, |g| {
+            push(g, &mut kept, &mut work);
+            if unremapped && g >= base && (g as usize) < total { min_prunable = min_prunable.max(g.saturating_add(1)); }
+        })?;
+    }
+    for g in base..min_prunable.min(base.saturating_add(total_def)) { push(g, &mut kept, &mut work); }
+    while let Some(g) = work.pop() {
+        let range = &module.defined_globals[(g - base) as usize].init_expr_range;
+        visit_const_expr_globals(&module.raw[range.clone()], range.start, |r| push(r, &mut kept, &mut work))?;
+    }
+    Ok((0..total_def).map(|i| base + i).filter(|&g| kept.contains(g)).collect())
+}
+
+fn global_reloc_target(module: &ParsedModule, ty: RelocationType, sym_idx: u32) -> Option<u32> {
+    if !matches!(ty, RelocationType::GlobalIndexLeb | RelocationType::GlobalIndexI32) { return None; }
+    match module.linking.symbols.get(sym_idx as usize) {
+        Some(LinkingSymbol::Global { index, .. }) => Some(*index),
+        _ => None,
+    }
+}
+
+fn visit_const_expr_globals(bytes: &[u8], offset: usize, mut visit: impl FnMut(u32)) -> Result<(), CliError> {
+    for op in OperatorsReader::new(BinaryReader::new(bytes, offset)) {
+        match op.map_err(|e| error_fmt(format_args!("invalid const expr: {e}")))? {
+            Operator::GlobalGet { global_index } | Operator::GlobalSet { global_index } => visit(global_index),
+            _ => {}
+        }
+    }
+    Ok(())
 }

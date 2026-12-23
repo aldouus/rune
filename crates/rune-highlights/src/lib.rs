@@ -111,25 +111,11 @@ const AUTO_ID: u8 = u8::MAX;
 /// `<[----`, and `marko` (`105`) on `<a ==` followed by FF.
 pub(crate) const DISABLED_LANG_IDS: [u8; 4] = [9, 80, 105, 143];
 
-const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
 const _: () = {
-    assert!(bytes_eq(langs::NAMES[DISABLED_LANG_IDS[0] as usize].as_bytes(), b"asciidoc"));
-    assert!(bytes_eq(langs::NAMES[DISABLED_LANG_IDS[1] as usize].as_bytes(), b"imba"));
-    assert!(bytes_eq(langs::NAMES[DISABLED_LANG_IDS[2] as usize].as_bytes(), b"marko"));
-    assert!(bytes_eq(langs::NAMES[DISABLED_LANG_IDS[3] as usize].as_bytes(), b"rst"));
+    assert!(langs::name_bytes_eq(DISABLED_LANG_IDS[0], b"asciidoc"));
+    assert!(langs::name_bytes_eq(DISABLED_LANG_IDS[1], b"imba"));
+    assert!(langs::name_bytes_eq(DISABLED_LANG_IDS[2], b"marko"));
+    assert!(langs::name_bytes_eq(DISABLED_LANG_IDS[3], b"rst"));
 };
 
 #[inline]
@@ -163,11 +149,7 @@ impl Lang {
     }
 
     pub fn from_name(name: &str) -> Option<Lang> {
-        let lower = || name.bytes().map(|b| b.to_ascii_lowercase());
-        langs::ALIASES
-            .binary_search_by(|(k, _)| k.bytes().cmp(lower()))
-            .ok()
-            .map(|i| langs::ALIASES[i].1)
+        langs::lookup_alias_ignore_ascii_case(name)
             .filter(|&id| !is_disabled_lang_id(id))
             .map(Lang)
     }
@@ -194,21 +176,20 @@ impl Lang {
         if self == Self::AUTO {
             "auto"
         } else {
-            langs::NAMES[self.0 as usize]
+            langs::name(usize::from(self.0))
         }
     }
 
     /// Every language with a lexer, in Highlights' order.
     pub fn all() -> impl Iterator<Item = Lang> {
-        (1..langs::NAMES.len() as u8).filter(|&id| !is_disabled_lang_id(id)).map(Lang)
+        (1..langs::NAME_COUNT as u8).filter(|&id| !is_disabled_lang_id(id)).map(Lang)
     }
 
     /// Every name and alias of a language with a lexer, with its language.
     pub fn aliases() -> impl Iterator<Item = (&'static str, Lang)> {
-        langs::ALIASES
-            .iter()
-            .filter(|(_, l)| *l != 0 && !is_disabled_lang_id(*l))
-            .map(|&(k, l)| (k, Lang(l)))
+        langs::aliases()
+            .filter(|&(_, l)| l != 0 && !is_disabled_lang_id(l))
+            .map(|(k, l)| (k, Lang(l)))
     }
 }
 
@@ -220,11 +201,11 @@ impl Token {
     /// Text no lexer rule matched; [`Highlighter::highlight`] leaves it out.
     pub const NONE: Token = Token(0);
     /// How many token types there are, [`Token::NONE`] included.
-    pub const COUNT: usize = langs::TOKENS.len();
+    pub const COUNT: usize = langs::TOKEN_COUNT;
 
     /// Zed's capture name (`keyword.control`, `punctuation.bracket`).
     pub fn name(self) -> &'static str {
-        langs::TOKENS[self.0 as usize]
+        langs::token(usize::from(self.0))
     }
 
     /// Its index in [`Token::all`], below [`Token::COUNT`].
@@ -233,7 +214,7 @@ impl Token {
     }
 
     pub fn from_name(name: &str) -> Option<Token> {
-        langs::TOKENS.iter().position(|t| *t == name).map(|i| Token(i as u8))
+        langs::lookup_token(name).map(Token)
     }
 
     pub fn all() -> impl Iterator<Item = Token> {
@@ -402,24 +383,51 @@ impl Default for Highlighter {
     }
 }
 
+const SWAR_LO: u64 = 0x0101_0101_0101_0101;
+const SWAR_HI: u64 = 0x8080_8080_8080_8080;
+const SWAR_LO7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+
+/// Sets bit 7 of each byte lane iff that lane equals `b`, with no cross-lane carry.
+#[inline]
+const fn swar_eq_byte(w: u64, b: u8) -> u64 {
+    let x = w ^ ((b as u64) * SWAR_LO);
+    !((x & SWAR_LO7).wrapping_add(SWAR_LO7) | x) & SWAR_HI
+}
+
+/// Returns the byte offset of the first `\n` or `\r` in `bytes`, or `bytes.len()`.
+#[inline]
+pub(crate) fn find_eol(bytes: &[u8]) -> usize {
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let w = u64::from_le_bytes(*chunk);
+        let mask = swar_eq_byte(w, b'\n') | swar_eq_byte(w, b'\r');
+        if mask != 0 {
+            return idx * 8 + (mask.trailing_zeros() >> 3) as usize;
+        }
+    }
+    let base = chunks.len() * 8;
+    for (idx, &b) in tail.iter().enumerate() {
+        if b == b'\n' || b == b'\r' {
+            return base + idx;
+        }
+    }
+    bytes.len()
+}
+
 fn push_non_eol_runs(
     out: &mut Vec<(Range<usize>, Token)>,
     src: &str,
     range: Range<usize>,
     token: Token,
 ) {
-    let mut seg_start = range.start;
-    for (rel, &b) in src.as_bytes()[range.clone()].iter().enumerate() {
-        if b == b'\n' || b == b'\r' {
-            let pos = range.start + rel;
-            if pos > seg_start {
-                out.push((seg_start..pos, token));
-            }
-            seg_start = pos + 1;
+    let slice = &src.as_bytes()[range.clone()];
+    let mut off = 0usize;
+    while off < slice.len() {
+        let rel = find_eol(&slice[off..]);
+        if rel > 0 {
+            out.push((range.start + off..range.start + off + rel, token));
         }
-    }
-    if range.end > seg_start {
-        out.push((seg_start..range.end, token));
+        off += rel + 1;
     }
 }
 
@@ -471,6 +479,18 @@ struct Utf16Cursor<'a> {
 impl Utf16Cursor<'_> {
     fn byte_at(&mut self, unit: usize) -> usize {
         if unit <= self.unit {
+            return self.byte;
+        }
+        let bytes = &self.src.as_bytes()[self.byte..];
+        let limit = (unit - self.unit).min(bytes.len());
+        for chunk in bytes[..limit].as_chunks::<8>().0 {
+            if (u64::from_le_bytes(*chunk) & SWAR_HI) != 0 {
+                break;
+            }
+            self.byte += 8;
+            self.unit += 8;
+        }
+        if self.unit >= unit {
             return self.byte;
         }
         for c in self.src[self.byte..].chars() {

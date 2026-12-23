@@ -98,7 +98,7 @@ impl std::ops::Deref for TextSpec {
 // 112 bytes on 64-bit so `Rc<TextSpec>` (+16-byte header) fits cleanly in two 64-byte cache lines.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<TextSpec>() == 112);
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", target_pointer_width = "32"))]
 const _: () = assert!(std::mem::size_of::<TextCold>() <= 96);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<TextRare>() <= 160);
@@ -209,7 +209,12 @@ impl TextSpec {
     #[inline(always)]
     #[doc(hidden)] pub const fn case(&self) -> Option<crate::TextCase> { self.flags.case() }
     #[inline(always)]
-    #[doc(hidden)] pub fn set_case(&mut self, case: Option<crate::TextCase>) { self.flags.set_case(case); }
+    #[doc(hidden)] pub fn set_case(&mut self, case: Option<crate::TextCase>) {
+        if case.is_some() && self.flags.has_sealed_isolates() {
+            self.unseal_isolates();
+        }
+        self.flags.set_case(case);
+    }
 
     #[inline(always)]
     #[doc(hidden)] pub const fn dir(&self) -> TextDir { self.flags.dir() }
@@ -395,14 +400,28 @@ impl TextSpec {
     #[inline(always)]
     #[doc(hidden)] pub const fn greedy(&self) -> bool { self.flags.has(TextFlags::GREEDY) }
 
+    #[inline(always)] #[doc(hidden)] pub const fn collapses_hard_breaks(&self) -> bool { !self.wrap && (self.truncate || self.truncate_fade) }
+
     /// Whether this text carries any display-only projection (`El::text_case`,
-    /// `El::text_case_range`, or static-text `El::conceal` / `El::replace_range`).
-    #[inline]
+    /// `El::text_case_range`, static-text `El::conceal` / `El::replace_range`, or single-line truncation hard breaks).
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[doc(hidden)] pub fn has_display_projection(&self) -> bool {
+        if self.case().is_none() && self.cold.get().is_none() {
+            return self.collapses_hard_breaks()
+                && crate::text::CaseSource::contains_hard_line_break_bytes(self.content.as_bytes());
+        }
+        self.has_display_projection_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn has_display_projection_slow(&self) -> bool {
         self.case().is_some()
             || self.cold.get().is_some_and(|c| {
                 !c.case_ranges.is_empty() || !c.concealed.is_empty() || !c.replacements.is_empty()
             })
+            || (self.collapses_hard_breaks()
+                && crate::text::CaseSource::contains_hard_line_break_bytes(self.content.as_bytes()))
     }
 
     #[inline(always)]

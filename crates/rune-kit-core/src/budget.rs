@@ -354,6 +354,14 @@ impl<K: Hash + Eq, V> Budget<K, V> {
         self.map.get(key).map(|s| &s.value)
     }
 
+    /// Returns a reference to the stored key equal to `key` without counting it as used.
+    pub(crate) fn get_key<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> Option<&K>
+    where
+        K: Borrow<Q>,
+    {
+        self.map.get_key_value(key).map(|(k, _)| k)
+    }
+
     /// Drops `key`, returning whether it was there.
     pub(crate) fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> bool
     where
@@ -418,6 +426,33 @@ impl<K: Hash + Eq, V> Budget<K, V> {
     pub(crate) fn rest_at(&mut self, now: u64) {
         self.meta.last_sweep = now;
         self.map.retain(|_, s| now > 0 && s.commit == now);
+        self.finish_rest();
+    }
+
+    /// Like [`Self::rest`], also dropping live entries whose individual byte weight exceeds `limit`
+    /// so a single oversized entry does not stay pinned past idle rest.
+    pub(crate) fn rest_evict_oversized(&mut self) {
+        let limit = self.meta.limit;
+        if self.meta.per_runtime {
+            let now = rune::runtime_commit_generation();
+            self.meta.last_sweep = now;
+            self.map.retain(|_, s| now > 0 && s.commit == now && s.bytes <= limit);
+        } else {
+            self.meta.last_sweep = rune::commit_generation();
+            self.map.retain(|_, s| slot_is_live(s.commit, s.prev_live) && s.bytes <= limit);
+        }
+        self.finish_rest();
+    }
+
+    /// Drops every entry (including entries touched in a live commit), releases bucket-table
+    /// capacity to zero, and zeroes the gauge lease.
+    pub(crate) fn rest_clear(&mut self) {
+        self.meta.last_sweep = self.meta.current_commit();
+        if self.map.is_empty() && self.map.capacity() == 0 {
+            self.meta.evict_exhausted_commit = 0;
+            return;
+        }
+        self.map.clear();
         self.finish_rest();
     }
 

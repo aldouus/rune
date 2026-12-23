@@ -94,11 +94,16 @@ mod noop_interop;
 pub mod types;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod vulkan;
+#[cfg(all(test, not(any(target_os = "linux", target_os = "android"))))]
+#[path = "vulkan/buffer_hazard.rs"]
+mod vulkan_buffer_hazard;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[doc(hidden)]
 pub use crate::vulkan::vk_ffi as vk;
 #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), test))]
 pub mod webgpu;
+#[cfg(test)]
+mod spv_stage_tests;
 pub mod wgsl_hooks;
 #[cfg(all(test, feature = "wgsl-compiler"))]
 mod wgsl_hooks_tests;

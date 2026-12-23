@@ -8,6 +8,9 @@ use super::*;
 mod budget_tests;
 #[cfg(test)]
 mod card_tests;
+mod controls;
+#[cfg(test)]
+mod controls_tests;
 mod document;
 mod measure;
 #[cfg(test)]
@@ -20,11 +23,13 @@ mod window;
 #[cfg(test)]
 mod window_tests;
 use measure::Geometry;
-pub(super) use measure::auto_layout;
+pub(super) use measure::{CodeCellTplCache, auto_layout};
 #[cfg(test)]
 pub(super) use measure::widest_first_widths;
 pub use plan::TablePlan;
 pub(super) use window::{WINDOW_TABLE_MIN_ROWS, estimate_table_row_height};
+pub(super) use controls::ActiveTable;
+use controls::TableRender;
 use rows::Rows;
 
 /// A GFM table. Rows may have fewer cells than there are columns.
@@ -371,7 +376,7 @@ impl Renderer<'_> {
         style: impl FnOnce(El) -> El,
         build: impl FnOnce() -> El,
     ) -> El {
-        match settled.then(digest).flatten() {
+        match (settled && self.allow_inner_memo).then(digest).flatten() {
             Some(digest) => rune::memo::cached(digest, || {
                 super::memo::note_block_build();
                 style(build())
@@ -380,14 +385,15 @@ impl Renderer<'_> {
         }
     }
 
-    pub(super) fn table(
+    fn table_body(
         &self,
         t: &Table,
         pre_block: Option<&super::memo::PreBlock>,
         head_maps: &[SpanMap],
         row_maps: &[Vec<SpanMap>],
         top_level: bool,
-    ) -> El {
+        defer_outer: bool,
+    ) -> TableRender {
         let s = &self.s;
         let pre = pre_block.and_then(super::memo::PreBlock::table);
         let data = Rows { t, pre_block, pre, head_maps, row_maps };
@@ -467,8 +473,10 @@ impl Renderer<'_> {
                         .child_exit(rune::Transition::none())
                         .child(self.windowed_table_rows(t, pre_block, pre, row_maps, &geom, top_level));
                 } else {
+                    rows.reserve_children_pooled(visible_rows + usize::from(omitted_rows > 0));
+                    let body_font = self.body_font();
                     for i in 0..visible_rows {
-                        rows = rows.child(data.body(self, &geom, i, false).row_index(i + 2));
+                        rows = rows.child(data.body_with_font(self, &geom, i, body_font, false).row_index(i + 2));
                     }
                     if omitted_rows > 0 {
                         rows = rows.child(self.table_truncation_row(omitted_rows, false, 0.0));
@@ -506,6 +514,8 @@ impl Renderer<'_> {
             }
             // Keep the header row mounted at the top of the table frame above `vrows` (outside
             // the virtualized body) so it scrolls with the enclosing document.
+            let extra_rows = if windowed_body { 1 } else { (visible_rows + usize::from(omitted_rows > 0)) * 2 };
+            frame.reserve_children_pooled(1 + extra_rows + usize::from(ring.is_none()));
             let head = data.head(self, &geom, outline_clipped);
             frame = frame.child(head.row_index(1));
             if windowed_body {
@@ -513,10 +523,11 @@ impl Renderer<'_> {
                     .child_exit(rune::Transition::none())
                     .child(self.windowed_table_rows(t, pre_block, pre, row_maps, &geom, top_level));
             } else {
+                let body_font = self.body_font();
                 for i in 0..visible_rows {
                     frame = frame
                         .child(self.table_rule(Some(i), false))
-                        .child(data.body(self, &geom, i, outline_clipped).row_index(i + 2));
+                        .child(data.body_with_font(self, &geom, i, body_font, outline_clipped).row_index(i + 2));
                 }
                 if omitted_rows > 0 {
                     let radius = (s.table_radius - geom.inset).max(0.0);
@@ -533,38 +544,27 @@ impl Renderer<'_> {
             let total: f32 = widths.iter().sum();
             let card = total + 2.0 * inset;
             let rows_w = if stationary_body { total } else { card };
-            if !s.table_full_width {
+            if !s.table_full_width && !defer_outer {
                 decor = decor.max_w(card);
             }
-            // Centred, the frame and its scroll viewport are only as wide as the table, so they
-            // sit in the middle of the column; wider than the column, the viewport keeps the
-            // column's width and the rows scroll inside it.
-            return self.wide_frame(decor, frame.w(rows_w), over, center.then_some(card), viewport_corners, live_cols);
+            let inner_cap = (center && !defer_outer).then_some(card);
+            let el = self.wide_frame(decor, frame.w(rows_w), over, inner_cap, viewport_corners, live_cols);
+            let outer_cap = (defer_outer && (center || !s.table_full_width)).then_some(card);
+            return TableRender { el, cap: outer_cap, center: defer_outer && center, overflows: over };
         }
         let card = total + 2.0 * inset;
         let prose_cap = s.prose_width.filter(|_| center).map(|pw| if s.table_full_width { card.max(pw) } else { card });
         if self.scroll_wide {
-            // Every column at its natural width, scrolling when the table is wider than the text.
-            // Full width: the viewport makes `w_full` content its natural width, or its own if wider.
-            // Capped at the natural width either way, so a row still streaming in can't widen
-            // the frame in the viewport's max-content pass and shift every column.
             let frame = if s.table_full_width { frame.max_w(prose_cap.unwrap_or(card)) } else { frame.w(card) };
-            let mut viewport = col().w_full();
-            if let Some(cap) = prose_cap {
-                viewport = viewport.max_w(cap).self_center();
-            } else if !s.table_full_width {
-                viewport = viewport.max_w(card);
-            }
-            let mut viewport = viewport.scroll_x();
+            let mut viewport = col().w_full().scroll_x();
             if s.table_fade > 0.0 {
                 viewport = viewport.scroll_edge_fade(s.table_fade);
             }
-            return table_root_motion(viewport, live_cols).child(col_motion(frame, live_cols));
+            let cap = prose_cap.or_else(|| (!s.table_full_width).then_some(card));
+            let el = table_root_motion(viewport, live_cols).child(col_motion(frame, live_cols));
+            return TableRender { el, cap, center: prose_cap.is_some(), overflows: false };
         }
-        if let Some(cap) = prose_cap {
-            frame = frame.max_w(cap).self_center();
-        }
-        table_root_motion(frame, live_cols)
+        TableRender { el: table_root_motion(frame, live_cols), cap: prose_cap, center: prose_cap.is_some(), overflows: false }
     }
 
     /// `rows`, a table sized to the text width, scrolling sideways in `decor` when `over` it, with
@@ -638,6 +638,9 @@ impl Renderer<'_> {
                 .rposition(|c| !c.text.is_empty() || !c.spans.is_empty() || !c.links.is_empty())
                 .map_or_else(|| usize::from(col_count > 0), |i| i + 1)
         };
+        if !(widest_first && full) {
+            r.reserve_children_pooled(rendered_len + usize::from(rendered_len < col_count));
+        }
         let mut key_buf = [0u8; 24];
         for (j, (natural, min)) in cols.natural[..rendered_len].iter().zip(&cols.min[..rendered_len]).enumerate() {
             let inl = cells.get(j).unwrap_or(&empty);
@@ -659,12 +662,12 @@ impl Renderer<'_> {
                 && self.emoji.is_none()
                 && inl.text.is_ascii()
             {
-                let mut cell_text = rich(inl.text.clone(), Vec::new()).font(font).color(color).align(align).wrap_greedy();
+                let mut cell_text = text(inl.text.clone()).wrap().font(font).color(color).align(align).wrap_greedy();
                 if self.wrap_anywhere {
                     cell_text = cell_text.wrap_anywhere();
                 }
                 let content = col_motion(
-                    super::bidi::apply_inline_bidi_with(self.with_reveal(cell_text).w_full(), inl, dir, runs),
+                    super::bidi::apply_inline_bidi_with(self.with_reveal(cell_text).w_full(), dir, runs),
                     live_cols,
                 );
                 let content = if live_cols && col_align == Align::Start && align == Align::Start {
@@ -709,7 +712,7 @@ impl Renderer<'_> {
                 );
                 let content = self.with_inline_decorations(content, decor);
                 let content = self.with_reveal(content).w_full();
-                let content = super::bidi::apply_inline_bidi_with(content, inl, dir, runs);
+                let content = super::bidi::apply_inline_bidi_with(content, dir, runs);
                 let content = col_motion(content, live_cols);
                 let content = if glide { content.glide_wrap() } else { content };
                 self.select_inline_resolved(
@@ -726,7 +729,7 @@ impl Renderer<'_> {
             // Under WidestFirst, every cell grows from zero at one rate up to its natural width so
             // flex freezing gives short columns their content's width first; in a full-width table,
             // hidden gaps with proportional growth hand out any width left after every cell stops.
-            let cell = col().key(rows::fmt_prefixed_usize(&mut key_buf, b'c', j)).role(cell_role).column_index(j + 1);
+            let cell = col().key(render::fmt_prefixed_usize(&mut key_buf, b'c', j)).role(cell_role).column_index(j + 1);
             let cell = match (widths.and_then(|w| w.get(j)), full, self.scroll_wide, widest_first) {
                 (Some(w), ..) => cell.w(*w),
                 (None, false, _, true) => cell.grow(1.0).min_w(*min).max_w(natural.max(*min)),
@@ -739,6 +742,7 @@ impl Renderer<'_> {
             // not run into the next column.
             let cell = col_motion(cell.pl(self.pad_left(j, pad_x)).pr(pad_x).py(pad_y).clip_soft(0.0), live_cols)
                 .child(child);
+            let cell = if cell_role == "columnheader" { self.wrap_table_header_cell(cell, j, inl) } else { cell };
             let col_rule = self.s.table_col_rule.filter(|_| j > 0);
             if widest_first && full {
                 let share = natural / total;

@@ -25,9 +25,20 @@ include!("uber/dxbc_hash.rs");
 include!("uber/dxbc_pinned_hash.rs");
 
 #[inline]
+fn lookup_flat_dxbc(key: &str) -> Option<&'static [u8]> {
+    if key.is_empty() {
+        return None;
+    }
+    rune_gpu::builtin_dxbc::lookup_builtin_dxbc_key(key)
+}
+
+#[inline]
 fn lookup_uber_dxbc(key: &str) -> Option<&'static [u8]> {
     #[cfg(any(feature = "uber-shaders", test))]
     {
+        if key.is_empty() {
+            return None;
+        }
         rune_gpu::register_uber_shader_library();
         rune_gpu::builtin_dxbc::lookup_builtin_dxbc_key(key)
     }
@@ -358,7 +369,7 @@ fn load_modules_inner(
     }
     let modules: Vec<rune_gpu::ShaderModule> = blobs
         .iter()
-        .map(|&(blob, _entry)| device.create_shader_dxbc(Some(what), blob))
+        .map(|&(blob, _entry)| device.create_shader_dxbc_static(Some(what), blob))
         .collect();
     checked_inner(device, what, otherwise, &mut || make_pipelines(&modules))
 }
@@ -491,5 +502,5 @@ pub fn with_dxbc_enabled<R>(enabled: bool, f: impl FnOnce() -> R) -> R {
         }
     }
     let _restore = Restore(FORCE.with(|c| c.replace(Some(enabled))));
-    f()
+    rune_gpu::builtin_dxbc::with_enabled(enabled, f)
 }

@@ -87,7 +87,9 @@ impl El {
         if self.cold.input.is_some() {
             return None;
         }
-        self.text.as_mut()
+        let t = self.text.as_mut()?;
+        TextSpec::ensure_unsealed_isolates(t);
+        Some(t)
     }
 
     /// Text with shared, reference-counted styled byte ranges; wraps at its width.
@@ -116,11 +118,9 @@ impl El {
             let redacted = t.redacted;
             if redacted {
                 t.replace_content(content);
-                if let Some(mut src) = t.take_source() {
-                    text_spec::wipe_string(&mut src.text);
-                }
             } else {
                 t.content = content;
+                t.flags.set_sealed_isolates(false);
                 t.clear_shape();
                 t.clear_source();
             }
@@ -322,6 +322,26 @@ impl El {
         [fn(e)] hanging_indent_chars / set_hanging_indent_chars(chars: usize) => {
             apply_hanging_indent(&mut e.text, crate::text::HangingIndent::chars(chars));
         };
+        /// Indents every wrapped continuation line of each paragraph to that paragraph's own
+        /// leading whitespace (tabs expanded to their tab stops) plus `extra_cols` more columns,
+        /// clamped to half the line width, while keeping line 0 and every line after an explicit
+        /// `\n` flush at the inline-start edge. Suits wrapped source code: a continuation reads as
+        /// part of its line instead of a new statement at column 0.
+        ///
+        /// The indent is layout only: the text, selection, copy and span byte offsets are unchanged.
+        /// Replaces any [`El::hanging_indent`] or [`El::hanging_indent_chars`].
+        ///
+        /// ```no_run
+        /// # use rune::text;
+        /// let code = text("fn main() {\n    let x = compute(a, b, c);\n}")
+        ///     .w(320.0)
+        ///     .wrap_anywhere()
+        ///     .by_line()
+        ///     .hanging_indent_leading_whitespace(2);
+        /// ```
+        [fn(e)] hanging_indent_leading_whitespace / set_hanging_indent_leading_whitespace(extra_cols: u8) => {
+            apply_hanging_indent(&mut e.text, crate::text::HangingIndent::LeadingWhitespace { extra_cols });
+        };
         /// Attaches optional per-source-line horizontal layout overrides to a [`text`](crate::text()),
         /// [`rich`], or [`text_input`] element.
         ///
@@ -477,8 +497,10 @@ impl El {
         /// style, instead of on its own rounded up to a device pixel. Neighbouring cells of one run
         /// then sit at its fractional, kerned advances and together take its width, and each draws
         /// the run's own glyphs for its grapheme (contextual forms included).
-        [text(t)] advance_in(run: &crate::text::Run, at: usize) =>
+        [text(t)] advance_in(run: &crate::text::Run, at: usize) => {
+            TextSpec::ensure_unsealed_isolates(t);
             t.cold.advance_in = Some((run.clone(), at));
+        };
     }
 
     #[cold]

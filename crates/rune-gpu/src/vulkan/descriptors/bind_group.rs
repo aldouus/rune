@@ -163,6 +163,7 @@ pub(crate) struct VulkanBindGroupInner {
     pool_id: u64,
     pub(crate) layout: Arc<VulkanBindGroupLayout>,
     pub(crate) bound_buffers: SmallBuf<VulkanBuffer, 4>,
+    pub(crate) bound_buffer_access: SmallVec<u8, 4>,
     pub(crate) bound_view_layouts: SmallBuf<(VulkanTextureView, vk::ImageLayout), 4>,
     pub(crate) bound_samplers: SmallBuf<VulkanSampler, 2>,
     pub(crate) dynamic_bindings: SmallVec<DynamicBufferBinding, 2>,
@@ -172,7 +173,9 @@ pub(crate) struct VulkanBindGroupInner {
 
 impl VulkanBindGroupInner {
     pub(crate) fn mark_used(&self, serial: u64) {
-        self.last_used_serial.fetch_max(serial, Ordering::AcqRel);
+        if self.last_used_serial.load(Ordering::Relaxed) < serial {
+            self.last_used_serial.fetch_max(serial, Ordering::AcqRel);
+        }
         for b in &self.bound_buffers { b.inner.mark_used(serial); }
         for (v, _) in &self.bound_view_layouts { v.inner.mark_used(serial); }
         for s in &self.bound_samplers { s.inner.mark_used(serial); }
@@ -217,6 +220,7 @@ impl VulkanBindGroup {
         let mut seen_bindings: SmallVec<u32, INLINE_BIND_GROUP_SCRATCH> =
             SmallVec::with_capacity(entries.len());
         let mut bound_buffers: SmallBuf<VulkanBuffer, 4> = SmallBuf::with_capacity(counts.buffers);
+        let mut bound_buffer_access: SmallVec<u8, 4> = SmallVec::with_capacity(counts.buffers);
         let mut bound_view_layouts: SmallBuf<(VulkanTextureView, vk::ImageLayout), 4> =
             SmallBuf::with_capacity(counts.views);
         let mut bound_samplers: SmallBuf<VulkanSampler, 2> =
@@ -287,7 +291,9 @@ impl VulkanBindGroup {
                         count: 1,
                         is_buf: true,
                     });
+                    let writable = matches!(ty, BufferBindingType::Storage { read_only: false });
                     bound_buffers.push((*buffer).clone());
+                    bound_buffer_access.push(super::super::buffer_hazard::binding_buffer_access(layout_entry.visibility, writable));
                 }
                 (BindingType::Sampler(_), VulkanBindResource::Sampler(sampler)) => {
                     check_same_device(shared, &sampler.inner.shared)?;
@@ -420,6 +426,7 @@ impl VulkanBindGroup {
                             is_buf: true,
                         });
                         bound_buffers.push(pb.clone());
+                        bound_buffer_access.push(super::super::buffer_hazard::binding_buffer_access(layout_entry.visibility, false));
                     }
                 }
                 _ => {
@@ -455,6 +462,7 @@ impl VulkanBindGroup {
                 pool_id,
                 layout: Arc::clone(layout),
                 bound_buffers,
+                bound_buffer_access,
                 bound_view_layouts,
                 bound_samplers,
                 dynamic_bindings,

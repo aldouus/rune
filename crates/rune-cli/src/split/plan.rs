@@ -1,21 +1,28 @@
 //! Per-module import/export/element/data planning for `main`, `shared`, and feature chunks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use wasmparser::{BinaryReader, ExternalKind, GlobalType, MemoryType, Operator, OperatorsReader, RelocationType, TableType};
+use wasmparser::{ExternalKind, GlobalType, MemoryType, RelocationType, TableType};
 
 use crate::CliError;
 use crate::args::error_fmt;
 use crate::split::abi::{
     MAIN_IMPORT_MODULE, MAIN_MODULE_NAME, SHARED_CHUNK_NAME, SHARED_IMPORT_MODULE,
 };
-use crate::split::dense::{DenseBitSet, DenseMap, check_dense_index};
+use crate::split::bridge::{
+    GENERIC_WRAPPER_PREFIX, HOST_BRIDGE_PREFIX, ImporterCounts, MAIN_FUNC_BRIDGE_PREFIX,
+    MAIN_GLOBAL_BRIDGE_PREFIX, ModuleStampCursor, SHARED_FUNC_BRIDGE_PREFIX,
+    count_generic_wrapper_ranks, next_bridge_name, rank_by_symbol, rank_host_imports,
+};
+use crate::split::data::collect_kept_main_globals;
+use crate::split::dense::{DenseBitSet, DenseMap, SlotMap, check_dense_index, checked_dense_value};
 use crate::split::graph::{Owner, OwnerSlot, WbindgenDescriptors, func_slot};
 use crate::split::names::DenseNames;
 use crate::split::reloc::{LinkingSymbol, ParsedDataKind, ParsedModule, ParsedTable};
+use crate::split::shared_prune::SharedIndirectGuard;
 
-const SPLIT_GUARD_PREFIX: &str = "__rune_split_guard_";
+pub(super) const SPLIT_GUARD_PREFIX: &str = "__rune_split_guard_";
 
 /// Planned forwarding wrapper thunk emitted in `main` for a host import or `wasm-bindgen` generic
 /// import shim so `wasm-bindgen`'s call-site rewrites run on a defined local function body.
@@ -86,6 +93,7 @@ pub struct ModulePlan {
     pub exports: Vec<PlannedExport>,
     pub start_func: Option<u32>,
     pub active_elements: Vec<(u32, PlannedElemTarget)>,
+    pub null_elements: Vec<u32>,
     pub data_segments: Vec<u32>,
     pub manifest_imports: Vec<String>,
     pub split_point_symbols: Vec<String>,
@@ -105,8 +113,7 @@ pub(crate) struct ExportMaps {
 pub(super) struct ChunkBuildCtx<'a> {
     pub module: &'a ParsedModule,
     pub wbg: &'a WbindgenDescriptors,
-    pub existing_slots: &'a BTreeMap<u32, u32>,
-    pub shared_indirect_types: &'a DenseBitSet,
+    pub shared_indirect: &'a SharedIndirectGuard,
     pub all_table_slots: &'a Arc<DenseMap>,
     pub func_slots: &'a [OwnerSlot],
     pub data_slots: &'a [OwnerSlot],
@@ -117,49 +124,85 @@ pub(super) struct ChunkBuildCtx<'a> {
     pub table_type: TableType,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn plan_cross_module_exports(
     module: &ParsedModule,
     split_func_set: &DenseBitSet,
     wbg: &WbindgenDescriptors,
     func_slots: &[OwnerSlot],
     shared_funcs: &[u32],
-    chunk_funcs: &BTreeMap<String, Vec<u32>>,
+    func_off: &[usize],
+    chunk_funcs: &[u32],
+    shared_data: &[u32],
+    data_off: &[usize],
+    chunk_data: &[u32],
 ) -> Result<ExportMaps, CliError> {
+    let total_funcs = module.total_funcs() as usize;
+    let total_globals = module.num_imported_globals as usize + module.defined_globals.len();
     let (mut main_needed_funcs, mut main_needed_hosts, mut main_needed_globals, mut shared_needed_funcs) =
         (DenseBitSet::new(), DenseBitSet::new(), DenseBitSet::new(), DenseBitSet::new());
+    let (mut func_importers, mut global_importers, mut stamp_cursor) = (
+        ImporterCounts::with_limit(total_funcs),
+        ImporterCounts::with_limit(total_globals),
+        ModuleStampCursor::new(),
+    );
 
-    for &f in shared_funcs.iter().chain(chunk_funcs.values().flat_map(|v| v.iter())) {
-        if let Some(off) = module.defined_func_offset(f) {
-            let body = &module.bodies[off];
-            let caller_slot = func_slot(module.num_imported_funcs, func_slots, f);
-            for &callee in module.edges.direct_funcs(&body.direct_funcs) {
-                if callee < module.num_imported_funcs {
-                    if wbg.marker_imports.contains(callee) {
-                        let caller = module.func_names.get(f).unwrap_or("<unnamed>");
-                        let marker = module.imported_func(callee).map(|(i, _)| i.name.as_str()).unwrap_or("<unknown>");
-                        return Err(error_fmt(format_args!(
-                            "split-chunk function `{caller}` (index {f}) references compile-time `__wbindgen_placeholder__::{marker}` marker import (index {callee}), which cannot be referenced across split-module boundaries"
-                        )));
-                    }
-                    main_needed_hosts.insert(callee);
-                } else if !wbg.pure_describe_funcs.contains(callee) {
-                    match func_slot(module.num_imported_funcs, func_slots, callee) {
-                        OwnerSlot::Main => { main_needed_funcs.insert(callee); }
-                        OwnerSlot::Shared if caller_slot != OwnerSlot::Shared => {
-                            shared_needed_funcs.insert(callee);
-                        }
-                        _ => {}
-                    }
+    let mut record_ref = |callee: u32, caller_slot: OwnerSlot, stamp: u32, src: Option<u32>, seg: u32| -> Result<(), CliError> {
+        if callee < module.num_imported_funcs {
+            if wbg.marker_imports.contains(callee) {
+                let marker = module.imported_func(callee).map(|(i, _)| i.name.as_str()).unwrap_or("<unknown>");
+                let who = match src {
+                    Some(f) => format!("function `{}` (index {f})", module.func_names.get(f).unwrap_or("<unnamed>")),
+                    None => format!("data segment {seg}"),
+                };
+                return Err(error_fmt(format_args!(
+                    "split-chunk {who} references compile-time `__wbindgen_placeholder__::{marker}` marker import (index {callee}), which cannot be referenced across split-module boundaries"
+                )));
+            }
+            main_needed_hosts.insert(callee);
+            func_importers.record(callee, stamp);
+        } else if !wbg.pure_describe_funcs.contains(callee) {
+            match func_slot(module.num_imported_funcs, func_slots, callee) {
+                OwnerSlot::Main => { main_needed_funcs.insert(callee); func_importers.record(callee, stamp); }
+                OwnerSlot::Shared if caller_slot != OwnerSlot::Shared => {
+                    shared_needed_funcs.insert(callee);
+                    func_importers.record(callee, stamp);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    };
+    let num_chunks = func_off.len().saturating_sub(1);
+    for (caller_slot, funcs, segs) in std::iter::once((OwnerSlot::Shared, shared_funcs, shared_data)).chain(
+        (0..num_chunks).map(|c| (OwnerSlot::Chunk(c as u32), &chunk_funcs[func_off[c]..func_off[c + 1]], &chunk_data[data_off[c]..data_off[c + 1]])),
+    ) {
+        if funcs.is_empty() && segs.is_empty() { continue; }
+        let stamp = stamp_cursor.stamp_for(caller_slot);
+        for &f in funcs {
+            if let Some(off) = module.defined_func_offset(f) {
+                let body = &module.bodies[off];
+                for &callee in module.edges.direct_funcs(&body.direct_funcs) {
+                    record_ref(callee, caller_slot, stamp, Some(f), 0)?;
+                }
+                let used_globals = module.edges.used_globals(&body.used_globals);
+                insert_checked_globals(module, used_globals, &mut main_needed_globals)?;
+                global_importers.record_all(used_globals, stamp);
+            }
+        }
+        for &d in segs {
+            for r in &module.data_segments[d as usize].relocs {
+                if r.entry.ty == RelocationType::FunctionIndexI32
+                    && let Some(LinkingSymbol::Func { index, .. }) = module.linking.symbols.get(r.entry.index as usize)
+                {
+                    record_ref(*index, caller_slot, stamp, None, d)?;
                 }
             }
-            insert_checked_globals(module, module.edges.used_globals(&body.used_globals), &mut main_needed_globals)?;
         }
     }
 
     let (mut used_main, mut main_exports, mut main_export_wrappers) =
-        (BTreeSet::new(), Vec::new(), Vec::new());
-    let total_funcs = module.total_funcs() as usize;
-    let total_globals = module.num_imported_globals as usize + module.defined_globals.len();
+        (HashSet::new(), Vec::new(), Vec::new());
     let (mut main_func_names, mut main_global_names) =
         (DenseNames::with_limit(total_funcs), DenseNames::with_limit(total_globals));
 
@@ -208,45 +251,45 @@ pub(super) fn plan_cross_module_exports(
             });
         }
     }
-    for (f, key) in sorted_host_imports(module, &main_needed_hosts) {
-        let base = key
-            .map(|(m, n)| compact_export_name("_h", &format!("{m}\0{n}")))
-            .unwrap_or_else(|| format!("__rune_host_{f}"));
-        let name = unique_export_name(&base, &mut used_main);
+    let (mut next_h_rank, mut next_w_rank, mut next_m_rank, mut next_g_rank) = (0u32, 0, 0, 0);
+    for (f, key) in rank_host_imports(module, &main_needed_hosts, &func_importers) {
+        let name = next_bridge_name(HOST_BRIDGE_PREFIX, key.is_some(), &mut next_h_rank, "__rune_host_", f, &mut used_main);
         let w_idx = main_export_wrappers.len();
         main_export_wrappers.push(PlannedExportWrapper { export_name: name.clone(), target_input_func: f });
         main_func_names.insert(f, name.clone());
         main_exports.push(PlannedExport { name, target: PlannedExportTarget::Wrapper(w_idx) });
     }
-    for f in sorted_by_symbol(&main_needed_funcs, &module.func_names) {
+    for f in rank_by_symbol(&main_needed_funcs, &module.func_names, &func_importers) {
         if !main_func_names.contains_key(f) {
-            let sym = module.func_names.get(f);
+            let has_name = module.func_names.get(f).is_some();
             if wbg.generic_import_shims.contains(f) {
-                let name = unique_export_name(&compact_or_fallback("_w", sym, "__rune_gen_", f), &mut used_main);
+                let name = next_bridge_name(GENERIC_WRAPPER_PREFIX, has_name, &mut next_w_rank, "__rune_gen_", f, &mut used_main);
                 let w_idx = main_export_wrappers.len();
                 main_export_wrappers.push(PlannedExportWrapper { export_name: name.clone(), target_input_func: f });
                 main_func_names.insert(f, name.clone());
                 main_exports.push(PlannedExport { name, target: PlannedExportTarget::Wrapper(w_idx) });
                 continue;
             }
-            let name = unique_export_name(&compact_or_fallback("_m", sym, "__rune_main_fn_", f), &mut used_main);
+            let name = next_bridge_name(MAIN_FUNC_BRIDGE_PREFIX, has_name, &mut next_m_rank, "__rune_main_fn_", f, &mut used_main);
             main_func_names.insert(f, name.clone());
             main_exports.push(PlannedExport { name, target: PlannedExportTarget::Func(f) });
         }
     }
-    for g in sorted_by_symbol(&main_needed_globals, &module.global_names) {
+    for g in rank_by_symbol(&main_needed_globals, &module.global_names, &global_importers) {
         if !main_global_names.contains_key(g) {
-            let name = unique_export_name(&compact_or_fallback("_g", module.global_names.get(g), "__rune_main_global_", g), &mut used_main);
+            let has_name = module.global_names.get(g).is_some();
+            let name = next_bridge_name(MAIN_GLOBAL_BRIDGE_PREFIX, has_name, &mut next_g_rank, "__rune_main_global_", g, &mut used_main);
             main_global_names.insert(g, name.clone());
             main_exports.push(PlannedExport { name, target: PlannedExportTarget::Global(g) });
         }
     }
     rune_core::sort::small_sort_unstable_by(&mut main_exports, |a, b| a.name < b.name);
 
-    let (mut used_shared, mut shared_func_names, mut shared_exports) =
-        (BTreeSet::new(), DenseNames::with_limit(total_funcs), Vec::new());
-    for f in sorted_by_symbol(&shared_needed_funcs, &module.func_names) {
-        let name = unique_export_name(&compact_or_fallback("_s", module.func_names.get(f), "__rune_shared_fn_", f), &mut used_shared);
+    let (mut used_shared, mut shared_func_names, mut shared_exports, mut next_s_rank) =
+        (HashSet::new(), DenseNames::with_limit(total_funcs), Vec::new(), 0u32);
+    for f in rank_by_symbol(&shared_needed_funcs, &module.func_names, &func_importers) {
+        let has_name = module.func_names.get(f).is_some();
+        let name = next_bridge_name(SHARED_FUNC_BRIDGE_PREFIX, has_name, &mut next_s_rank, "__rune_shared_fn_", f, &mut used_shared);
         shared_func_names.insert(f, name.clone());
         shared_exports.push(PlannedExport { name, target: PlannedExportTarget::Func(f) });
     }
@@ -270,21 +313,35 @@ pub(super) fn build_main_plan(
     exports: Vec<PlannedExport>,
     mut export_wrappers: Vec<PlannedExportWrapper>,
     wbg: &WbindgenDescriptors,
-    existing_slots: &BTreeMap<u32, u32>,
+    existing_slots: &SlotMap,
     all_table_slots: &Arc<DenseMap>,
     func_slots: &[OwnerSlot],
     dispatch_slots: &DenseMap,
     table_type: TableType,
 ) -> Result<ModulePlan, CliError> {
-    let (mut host_funcs, mut trampolines) = (DenseBitSet::new(), BTreeSet::new());
+    let (mut host_funcs, mut trampolines) = (DenseBitSet::new(), DenseBitSet::new());
+    let mut record_func = |f: u32| {
+        if f < module.num_imported_funcs { host_funcs.insert(f); }
+        else if dispatch_slots.contains_key(f) { trampolines.insert(f); }
+    };
     for &f in main_funcs {
         if let Some(off) = module.defined_func_offset(f) {
             for &callee in module.edges.direct_funcs(&module.bodies[off].direct_funcs) {
-                if callee < module.num_imported_funcs {
-                    host_funcs.insert(callee);
-                } else if let Some(slot) = dispatch_slots.get(callee) {
-                    trampolines.insert((callee, slot));
-                }
+                record_func(callee);
+            }
+        }
+    }
+    for &d in main_data {
+        for r in &module.data_segments[d as usize].relocs {
+            if matches!(
+                r.entry.ty,
+                RelocationType::FunctionIndexI32
+                    | RelocationType::FunctionOffsetI32
+                    | RelocationType::FunctionOffsetI64
+            ) && let Some(LinkingSymbol::Func { index, .. }) =
+                module.linking.symbols.get(r.entry.index as usize)
+            {
+                record_func(*index);
             }
         }
     }
@@ -320,22 +377,45 @@ pub(super) fn build_main_plan(
     // `wasm-bindgen` descriptors (which `--keep-lld-exports` would otherwise keep GC-rooted).
     // If a generic import shim's slot is referenced outside descriptor functions or from data,
     // keep the slot populated via a forwarding wrapper thunk so `wasm-bindgen` rewrites its call.
-    let mut active_elements = Vec::new();
-    let mut used_names: Option<BTreeSet<String>> = None;
-    for (&slot, &func_idx) in existing_slots {
-        if wbg.generic_import_shims.contains(func_idx)
-            && wbg.runtime_table_referenced_shims.contains(func_idx)
-        {
-            let w_idx = export_wrappers.iter().position(|w| w.target_input_func == func_idx).unwrap_or_else(|| {
-                let used = used_names.get_or_insert_with(|| {
-                    exports.iter().map(|e| e.name.clone()).chain(export_wrappers.iter().map(|w| w.export_name.clone())).collect()
-                });
-                let base = compact_or_fallback("_w", module.func_names.get(func_idx), "__rune_gen_", func_idx);
+    let (mut active_elements, total_funcs, mut wrapper_by_func) =
+        (Vec::new(), module.total_funcs() as usize, DenseMap::new());
+    let is_shim = |f| wbg.generic_import_shims.contains(f) && wbg.runtime_table_referenced_shims.contains(f);
+    if !wbg.runtime_table_referenced_shims.is_empty() && !existing_slots.is_empty() {
+        for (idx, w) in export_wrappers.iter().enumerate() {
+            if is_shim(w.target_input_func) && !wrapper_by_func.contains_key(w.target_input_func) {
+                check_dense_index(w.target_input_func, total_funcs, "export wrapper function")?;
+                wrapper_by_func.insert(w.target_input_func, checked_dense_value(idx, "export wrapper")?);
+            }
+        }
+        let mut table_only = DenseBitSet::new();
+        for (_, func_idx) in existing_slots.iter() {
+            if is_shim(func_idx) && !wrapper_by_func.contains_key(func_idx) {
+                check_dense_index(func_idx, total_funcs, "export wrapper function")?;
+                table_only.insert(func_idx);
+            }
+        }
+        if !table_only.is_empty() {
+            let mut next_w_rank = count_generic_wrapper_ranks(export_wrappers.iter().map(|w| w.export_name.as_str()));
+            let mut used: HashSet<String> = exports
+                .iter()
+                .map(|e| e.name.clone())
+                .chain(export_wrappers.iter().map(|w| w.export_name.clone()))
+                .collect();
+            for func_idx in rank_by_symbol(&table_only, &module.func_names, &ImporterCounts::new()) {
                 let idx = export_wrappers.len();
-                export_wrappers.push(PlannedExportWrapper { export_name: unique_export_name(&base, used), target_input_func: func_idx });
-                idx
-            });
-            active_elements.push((slot, PlannedElemTarget::Wrapper(w_idx)));
+                wrapper_by_func.insert(func_idx, checked_dense_value(idx, "export wrapper")?);
+                let has_name = module.func_names.get(func_idx).is_some();
+                let export_name = next_bridge_name(GENERIC_WRAPPER_PREFIX, has_name, &mut next_w_rank, "__rune_gen_", func_idx, &mut used);
+                export_wrappers.push(PlannedExportWrapper { export_name, target_input_func: func_idx });
+            }
+        }
+    }
+    for (slot, func_idx) in existing_slots.iter() {
+        if is_shim(func_idx) {
+            let Some(w_idx) = wrapper_by_func.get(func_idx) else {
+                unreachable!("table-referenced generic import shim registered before element emission");
+            };
+            active_elements.push((slot, PlannedElemTarget::Wrapper(w_idx as usize)));
             continue;
         }
         if wbg.is_compile_time_descriptor(func_idx) || wbg.marker_imports.contains(func_idx) {
@@ -378,6 +458,11 @@ pub(super) fn build_main_plan(
         manifest_imports.insert(m.clone());
     }
 
+    let null_elements = if import_table.is_some() || define_table.as_ref().is_some_and(|t| t.init_expr.is_some()) {
+        existing_slots.null_slots.iter().copied().collect()
+    } else {
+        Vec::new()
+    };
     Ok(ModulePlan {
         name: MAIN_MODULE_NAME.into(),
         owner: Owner::Main,
@@ -389,16 +474,73 @@ pub(super) fn build_main_plan(
         define_table,
         defined_globals,
         defined_funcs: main_funcs.to_vec(),
-        trampolines: trampolines.into_iter().collect(),
+        trampolines: trampolines.iter().filter_map(|c| dispatch_slots.get(c).map(|s| (c, s))).collect(),
         export_wrappers,
         exports,
         start_func: module.start_func.filter(|&f| func_slot(module.num_imported_funcs, func_slots, f) == OwnerSlot::Main),
         active_elements,
+        null_elements,
         data_segments: main_data.to_vec(),
         manifest_imports: manifest_imports.into_iter().collect(),
         split_point_symbols: Vec::new(),
         all_table_slots: Arc::clone(all_table_slots),
     })
+}
+
+/// Pre-groups chunk-owned active `Table(0)` elements in one pass over `existing_slots` and
+/// `dispatch_slots`, indexed by `0` for `Shared` and `c + 1` for `Chunk(c)`.
+///
+/// Each bucket is strictly ascending by slot, matching repeated `SlotMap::insert` precedence:
+/// `dispatch_slots` overrides `existing_slots`, and higher `func_idx` overrides lower `func_idx`.
+pub(super) fn bucket_chunk_table_slots(
+    num_chunks: usize,
+    num_imported_funcs: u32,
+    wbg: &WbindgenDescriptors,
+    func_slots: &[OwnerSlot],
+    existing_slots: &SlotMap,
+    dispatch_slots: &DenseMap,
+) -> Vec<Vec<(u32, PlannedElemTarget)>> {
+    let bucket_of = |func_idx: u32| match func_slot(num_imported_funcs, func_slots, func_idx) {
+        OwnerSlot::Shared => Some(0),
+        OwnerSlot::Chunk(c) => (c as usize).checked_add(1).filter(|&i| i <= num_chunks),
+        OwnerSlot::Unassigned | OwnerSlot::Main => None,
+    };
+    let mut buckets = vec![Vec::new(); num_chunks + 1];
+    // `existing_slots.iter()` yields strictly ascending unique `slot` keys.
+    for (slot, func_idx) in existing_slots.iter() {
+        if !wbg.is_compile_time_descriptor(func_idx) && let Some(b) = bucket_of(func_idx) {
+            buckets[b].push((slot, PlannedElemTarget::Func(func_idx)));
+        }
+    }
+    let mut unsorted = Vec::new();
+    for (func_idx, slot) in dispatch_slots.iter() {
+        if let Some(b) = bucket_of(func_idx) {
+            let bucket = &mut buckets[b];
+            if bucket.last().is_some_and(|&(last, _)| slot <= last) {
+                unsorted.push(b);
+            }
+            bucket.push((slot, PlannedElemTarget::Func(func_idx)));
+        }
+    }
+    if !unsorted.is_empty() {
+        rune_core::sort::sort_usize(&mut unsorted);
+        unsorted.dedup();
+        for b in unsorted {
+            let entries = &mut buckets[b];
+            // Stable sort keeps existing before dispatch and ascending `func_idx` within dispatch;
+            // retaining the last entry per duplicate slot matches `SlotMap::insert` last-write-wins.
+            entries.sort_by_key(|&(slot, _)| slot);
+            let mut write = 0usize;
+            for read in 0..entries.len() {
+                if read + 1 == entries.len() || entries[read].0 != entries[read + 1].0 {
+                    entries[write] = entries[read];
+                    write += 1;
+                }
+            }
+            entries.truncate(write);
+        }
+    }
+    buckets
 }
 
 pub(super) fn build_chunk_plan(
@@ -409,6 +551,7 @@ pub(super) fn build_chunk_plan(
     owned_data: &[u32],
     exports: Vec<PlannedExport>,
     split_point_symbols: Vec<String>,
+    active_elements: Vec<(u32, PlannedElemTarget)>,
 ) -> Result<ModulePlan, CliError> {
     let owner = match owner_slot {
         OwnerSlot::Shared => Owner::Shared,
@@ -417,45 +560,41 @@ pub(super) fn build_chunk_plan(
     };
     let (module, imported) = (ctx.module, ctx.module.num_imported_funcs);
     let (mut main_funcs, mut shared_funcs) = (DenseBitSet::new(), DenseBitSet::new());
-    let (mut trampolines, mut needed_globals) = (BTreeSet::new(), DenseBitSet::new());
+    let (mut trampolines, mut needed_globals) = (DenseBitSet::new(), DenseBitSet::new());
     let mut needs_memory = owned_data
         .iter()
         .any(|&d| matches!(module.data_segments[d as usize].kind, ParsedDataKind::Active { .. }));
     let mut needs_table = false;
     let mut refs_shared_symbol = false;
 
+    let mut record_callee = |callee: u32| {
+        if ctx.wbg.pure_describe_funcs.contains(callee) { return; }
+        if callee < imported {
+            // Route host imports through `main` exports (`_h*` / `__rune_host_<idx>`).
+            main_funcs.insert(callee);
+        } else {
+            match func_slot(imported, ctx.func_slots, callee) {
+                s if s == owner_slot => {}
+                OwnerSlot::Main => { main_funcs.insert(callee); }
+                OwnerSlot::Shared => { shared_funcs.insert(callee); }
+                _ if ctx.dispatch_slots.contains_key(callee) => { trampolines.insert(callee); }
+                _ => {}
+            }
+        }
+    };
     for &f in owned_funcs {
         if let Some(off) = module.defined_func_offset(f) {
             let body = &module.bodies[off];
             needs_memory |= body.uses_memory;
             needs_table |= !body.used_tables.is_empty();
             insert_checked_globals(module, module.edges.used_globals(&body.used_globals), &mut needed_globals)?;
-            for &callee in module.edges.direct_funcs(&body.direct_funcs) {
-                if ctx.wbg.pure_describe_funcs.contains(callee) {
-                    continue;
-                }
-                if callee < imported {
-                    // Route host imports through `main` exports (`_h*` / `__rune_host_<idx>`).
-                    main_funcs.insert(callee);
-                } else {
-                    match func_slot(imported, ctx.func_slots, callee) {
-                        s if s == owner_slot => {}
-                        OwnerSlot::Main => { main_funcs.insert(callee); }
-                        OwnerSlot::Shared => { shared_funcs.insert(callee); }
-                        _ => {
-                            if let Some(slot) = ctx.dispatch_slots.get(callee) {
-                                trampolines.insert((callee, slot));
-                                needs_table = true;
-                            }
-                        }
-                    }
-                }
-            }
+            for &callee in module.edges.direct_funcs(&body.direct_funcs) { record_callee(callee); }
             if owner_slot != OwnerSlot::Shared && !refs_shared_symbol {
+                // Explicit data/reloc edges plus `shared_indirect` (for `Global` init values, which
+                // carry no `reloc.*` section under `--emit-relocs`) cover every `Shared` slot source.
                 refs_shared_symbol = module.edges.used_data(&body.used_data).iter()
                     .any(|&d| ctx.data_slots.get(d as usize) == Some(&OwnerSlot::Shared))
-                    || module.edges.indirect_call_types(&body.indirect_call_types).iter()
-                        .any(|&ty_idx| ctx.shared_indirect_types.contains(ty_idx));
+                    || ctx.shared_indirect.body_matches(module, body);
                 if refs_shared_symbol { continue; }
                 for reloc in &body.relocs {
                     if !matches!(
@@ -466,15 +605,9 @@ pub(super) fn build_chunk_plan(
                     ) {
                         match module.linking.symbols.get(reloc.entry.index as usize) {
                             Some(LinkingSymbol::Data { symbol: Some(def), .. })
-                                if ctx.data_slots.get(def.index as usize) == Some(&OwnerSlot::Shared) =>
-                            {
-                                refs_shared_symbol = true;
-                            }
+                                if ctx.data_slots.get(def.index as usize) == Some(&OwnerSlot::Shared) => { refs_shared_symbol = true; break; }
                             Some(LinkingSymbol::Func { index, .. })
-                                if func_slot(imported, ctx.func_slots, *index) == OwnerSlot::Shared =>
-                            {
-                                refs_shared_symbol = true;
-                            }
+                                if func_slot(imported, ctx.func_slots, *index) == OwnerSlot::Shared => { refs_shared_symbol = true; break; }
                             _ => {}
                         }
                     }
@@ -482,41 +615,28 @@ pub(super) fn build_chunk_plan(
             }
         }
     }
-    if owner_slot != OwnerSlot::Shared && !refs_shared_symbol {
-        for &d in owned_data {
-            for reloc in &module.data_segments[d as usize].relocs {
-                match module.linking.symbols.get(reloc.entry.index as usize) {
+    for &d in owned_data {
+        for reloc in &module.data_segments[d as usize].relocs {
+            let sym = module.linking.symbols.get(reloc.entry.index as usize);
+            if reloc.entry.ty == RelocationType::FunctionIndexI32
+                && let Some(LinkingSymbol::Func { index, .. }) = sym
+            {
+                record_callee(*index);
+            }
+            if owner_slot != OwnerSlot::Shared && !refs_shared_symbol {
+                match sym {
                     Some(LinkingSymbol::Data { symbol: Some(def), .. })
-                        if ctx.data_slots.get(def.index as usize) == Some(&OwnerSlot::Shared) =>
-                    {
-                        refs_shared_symbol = true;
-                    }
+                        if ctx.data_slots.get(def.index as usize) == Some(&OwnerSlot::Shared) => refs_shared_symbol = true,
                     Some(LinkingSymbol::Func { index, .. })
-                        if func_slot(imported, ctx.func_slots, *index) == OwnerSlot::Shared =>
-                    {
-                        refs_shared_symbol = true;
-                    }
+                        if func_slot(imported, ctx.func_slots, *index) == OwnerSlot::Shared
+                            || ctx.shared_indirect.is_tainted_main_func(*index) => refs_shared_symbol = true,
                     _ => {}
                 }
             }
         }
     }
 
-    let mut active_map = BTreeMap::new();
-    for (&slot, &func_idx) in ctx.existing_slots {
-        if ctx.wbg.is_compile_time_descriptor(func_idx) {
-            continue;
-        }
-        if func_slot(imported, ctx.func_slots, func_idx) == owner_slot {
-            active_map.insert(slot, func_idx);
-        }
-    }
-    for (func_idx, slot) in ctx.dispatch_slots.iter() {
-        if func_slot(imported, ctx.func_slots, func_idx) == owner_slot {
-            active_map.insert(slot, func_idx);
-        }
-    }
-    needs_table |= !active_map.is_empty();
+    needs_table |= !trampolines.is_empty() || !active_elements.is_empty();
 
     let mut imported_funcs = Vec::new();
     for f in main_funcs {
@@ -588,14 +708,12 @@ pub(super) fn build_chunk_plan(
         define_table: None,
         defined_globals: Vec::new(),
         defined_funcs: owned_funcs.to_vec(),
-        trampolines: trampolines.into_iter().collect(),
+        trampolines: trampolines.iter().filter_map(|c| ctx.dispatch_slots.get(c).map(|s| (c, s))).collect(),
         export_wrappers: Vec::new(),
         exports,
         start_func: None,
-        active_elements: active_map
-            .into_iter()
-            .map(|(slot, f)| (slot, PlannedElemTarget::Func(f)))
-            .collect(),
+        active_elements,
+        null_elements: Vec::new(),
         data_segments: owned_data.to_vec(),
         manifest_imports,
         split_point_symbols,
@@ -663,133 +781,4 @@ fn collect_chunk_manifest_imports(
     }
     out.extend(external);
     out
-}
-
-const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
-const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
-/// Returns a deterministic, CDN-cache-stable `<prefix><8 base-62 chars>` bridge export name
-/// derived from the 64-bit FNV-1a hash of `symbol`.
-pub(crate) fn compact_export_name(prefix: &str, symbol: &str) -> String {
-    let mut hash = FNV1A_64_OFFSET;
-    for &byte in symbol.as_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(FNV1A_64_PRIME);
-    }
-    let mut out = String::with_capacity(prefix.len() + 8);
-    out.push_str(prefix);
-    for _ in 0..8 {
-        out.push(char::from(BASE62[(hash % 62) as usize]));
-        hash /= 62;
-    }
-    out
-}
-
-fn collect_kept_main_globals(
-    module: &ParsedModule, main_funcs: &[u32], main_data: &[u32],
-    exports: &[PlannedExport], table_init_expr: Option<&[u8]>,
-) -> Result<Vec<u32>, CliError> {
-    let (base, total_def) = (module.num_imported_globals, module.defined_globals.len() as u32);
-    let total = base as usize + module.defined_globals.len();
-    let mut guards = DenseBitSet::new();
-    for exp in &module.exports {
-        if exp.kind == ExternalKind::Global && exp.name.starts_with(SPLIT_GUARD_PREFIX) && exp.index >= base && (exp.index as usize) < total {
-            guards.insert(exp.index);
-        }
-    }
-    if guards.is_empty() { return Ok((0..total_def).map(|i| base + i).collect()); }
-    let (mut kept, mut work, mut min_prunable) = (DenseBitSet::with_capacity_bits(total), Vec::new(), base);
-    let push = |g: u32, kept: &mut DenseBitSet, work: &mut Vec<u32>| {
-        if g >= base && (g as usize) < total && kept.insert(g) { work.push(g); }
-    };
-    for i in 0..total_def {
-        if !guards.contains(base + i) { push(base + i, &mut kept, &mut work); }
-    }
-    for exp in exports {
-        if let PlannedExportTarget::Global(g) = exp.target { push(g, &mut kept, &mut work); }
-    }
-    for &f in main_funcs {
-        let Some(off) = module.defined_func_offset(f) else { continue };
-        let body = &module.bodies[off];
-        for &g in module.edges.used_globals(&body.used_globals) { push(g, &mut kept, &mut work); }
-        for r in &body.relocs {
-            if let Some(g) = global_reloc_target(module, r.entry.ty, r.entry.index) { push(g, &mut kept, &mut work); }
-        }
-    }
-    // Dynamic active data offsets and table init exprs are copied verbatim without global remapping,
-    // so pin every defined global at or below any defined global they read to avoid shifting indices.
-    let mut raw_exprs: Vec<(&[u8], bool)> = table_init_expr.into_iter().map(|e| (e, true)).collect();
-    for &d in main_data {
-        let seg = &module.data_segments[d as usize];
-        for r in &seg.relocs {
-            if let Some(g) = global_reloc_target(module, r.entry.ty, r.entry.index) { push(g, &mut kept, &mut work); }
-        }
-        if let ParsedDataKind::Active { offset_expr, offset_const, .. } = &seg.kind {
-            raw_exprs.push((offset_expr.as_slice(), offset_const.is_none()));
-        }
-    }
-    for (expr, unremapped) in raw_exprs {
-        visit_const_expr_globals(expr, 0, |g| {
-            push(g, &mut kept, &mut work);
-            if unremapped && g >= base && (g as usize) < total { min_prunable = min_prunable.max(g.saturating_add(1)); }
-        })?;
-    }
-    for g in base..min_prunable.min(base.saturating_add(total_def)) { push(g, &mut kept, &mut work); }
-    while let Some(g) = work.pop() {
-        let range = &module.defined_globals[(g - base) as usize].init_expr_range;
-        visit_const_expr_globals(&module.raw[range.clone()], range.start, |r| push(r, &mut kept, &mut work))?;
-    }
-    Ok((0..total_def).map(|i| base + i).filter(|&g| kept.contains(g)).collect())
-}
-
-fn global_reloc_target(module: &ParsedModule, ty: RelocationType, sym_idx: u32) -> Option<u32> {
-    if !matches!(ty, RelocationType::GlobalIndexLeb | RelocationType::GlobalIndexI32) { return None; }
-    match module.linking.symbols.get(sym_idx as usize) {
-        Some(LinkingSymbol::Global { index, .. }) => Some(*index),
-        _ => None,
-    }
-}
-
-fn visit_const_expr_globals(bytes: &[u8], offset: usize, mut visit: impl FnMut(u32)) -> Result<(), CliError> {
-    for op in OperatorsReader::new(BinaryReader::new(bytes, offset)) {
-        match op.map_err(|e| error_fmt(format_args!("invalid const expr: {e}")))? {
-            Operator::GlobalGet { global_index } | Operator::GlobalSet { global_index } => visit(global_index),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn compact_or_fallback(prefix: &str, name: Option<&str>, fallback: &str, idx: u32) -> String {
-    name.map(|s| compact_export_name(prefix, s)).unwrap_or_else(|| format!("{fallback}{idx}"))
-}
-
-fn sorted_host_imports<'a>(module: &'a ParsedModule, hosts: &DenseBitSet) -> Vec<(u32, Option<(&'a str, &'a str)>)> {
-    if hosts.is_empty() { return Vec::new(); }
-    let mut out: Vec<_> = hosts
-        .iter()
-        .map(|f| (f, module.imported_func(f).map(|(i, _)| (i.module.as_str(), i.name.as_str()))))
-        .collect();
-    rune_core::sort::small_sort_unstable_by(&mut out, |a, b| (a.1, a.0) < (b.1, b.0));
-    out
-}
-
-fn sorted_by_symbol(ids: &DenseBitSet, names: &DenseNames) -> Vec<u32> {
-    let mut out: Vec<u32> = ids.iter().collect();
-    rune_core::sort::small_sort_unstable_by(&mut out, |a, b| (names.get(*a), *a) < (names.get(*b), *b));
-    out
-}
-
-pub(crate) fn unique_export_name(base: &str, used: &mut BTreeSet<String>) -> String {
-    if used.insert(base.to_string()) {
-        return base.to_string();
-    }
-    for n in 1u32.. {
-        let candidate = format!("{base}_{n}");
-        if used.insert(candidate.clone()) {
-            return candidate;
-        }
-    }
-    unreachable!()
 }

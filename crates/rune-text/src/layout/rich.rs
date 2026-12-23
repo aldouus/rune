@@ -152,8 +152,19 @@ use super::cache::PlainHitL0;
 
 impl TextSystem {
     /// A layout in device pixels, wrapped at `max_width` device px when given.
-    #[inline]
     pub fn layout_rich(
+        &mut self,
+        text: &str,
+        spans: &[Span],
+        style: TextStyle,
+        scale: f32,
+        max_width: Option<f32>,
+    ) -> Rc<BrokenParagraph> {
+        self.layout_rich_inner(text, spans, style, scale, max_width)
+    }
+
+    #[inline(never)]
+    fn layout_rich_inner(
         &mut self,
         text: &str,
         spans: &[Span],
@@ -535,6 +546,7 @@ impl TextSystem {
         max_width: Option<f32>,
         align: Alignment,
     ) -> Rc<BrokenParagraph> {
+        let keep = if spec.redacted { Keep::Secret } else { Keep::Owned };
         self.layout_input(
             &TextInput {
                 shape_key: None,
@@ -543,7 +555,7 @@ impl TextSystem {
             scale,
             max_width,
             align,
-            Keep::Owned,
+            keep,
         )
     }
 

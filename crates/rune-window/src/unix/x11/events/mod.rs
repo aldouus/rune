@@ -3,6 +3,7 @@
 pub(crate) mod input;
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -18,7 +19,7 @@ use crate::event::{
 };
 use crate::keyboard::scancode;
 use crate::platform::x11::{
-    X11ConfigureOutcome, X11MapOrVisibleAction, evaluate_x11_configure_notify,
+    X11_SEND_EVENT_MASK, X11ConfigureOutcome, X11MapOrVisibleAction, evaluate_x11_configure_notify,
 };
 use crate::window::WindowId;
 use crate::unix::EventSink;
@@ -30,8 +31,19 @@ use super::dnd::Dnd;
 use super::dnd::matches_pending_dnd_request;
 use super::input::DeviceValuators;
 use super::make_window_id;
-use super::window::{X11WindowInner, X11WindowState};
+use super::window::inner::{
+    HIDDEN_EWMH, HIDDEN_ICONIC, HIDDEN_UNMAPPED, OCCLUDED_OBSCURED, WM_STATE_ICONIC,
+    update_hidden_flag,
+};
+use super::window::{Visibility, X11WindowInner, X11WindowState};
 use super::xim::{ImeEvent, ImeRequest, XimDrainedEvent, XimManager};
+
+/// X11 core protocol `VisibilityNotify` `state` value for `VisibilityFullyObscured`.
+pub(crate) const VISIBILITY_FULLY_OBSCURED: u8 = 2;
+
+/// Occlusion bits cleared on a self-targeted `MapNotify` so a remapped window never starts stuck
+/// in `OCCLUDED_OBSCURED`.
+pub(crate) const MAP_CLEAR_OCCLUSION_MASK: u8 = HIDDEN_UNMAPPED | OCCLUDED_OBSCURED;
 
 /// In-flight `XdndSelection` conversion request awaiting a matching `SelectionNotify`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +63,7 @@ pub(crate) struct X11EventProcessor {
     pub(crate) pending_dnd_request: Option<PendingDndRequest>,
     pub(crate) valuators: DeviceValuators,
     pub(crate) xim: Option<XimManager>,
+    pub(crate) xim_needs_poll: bool,
     pub(crate) ime_rx: Receiver<ImeRequest>,
     pub(crate) pending_ime_events: VecDeque<(u32, ImeEvent, u64)>,
     pub(crate) pending_xim_drained: VecDeque<(XimDrainedEvent, u64)>,
@@ -72,6 +85,7 @@ impl X11EventProcessor {
         let mut valuators = DeviceValuators::default();
         valuators.refresh(&xconn);
         let dnd = Dnd::new(Arc::clone(&xconn));
+        let xim_needs_poll = xim.is_some();
         Self {
             xconn,
             xkb,
@@ -79,6 +93,7 @@ impl X11EventProcessor {
             pending_dnd_request: None,
             valuators,
             xim,
+            xim_needs_poll,
             ime_rx,
             pending_ime_events: VecDeque::new(),
             pending_xim_drained: VecDeque::new(),
@@ -88,6 +103,13 @@ impl X11EventProcessor {
             active_window: None,
             device_events: DeviceEvents::default(),
             events_sink: EventSink::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn mark_xim_dirty(&mut self) {
+        if self.xim.is_some() {
+            self.xim_needs_poll = true;
         }
     }
 
@@ -130,6 +152,7 @@ impl X11EventProcessor {
                 ImeRequest::Position(win, x, y) => {
                     if let Some(xim) = self.xim.as_mut() {
                         xim.set_spot(win, x, y);
+                        self.xim_needs_poll = true;
                     }
                 }
                 ImeRequest::Allow(win, allowed) => {
@@ -143,6 +166,7 @@ impl X11EventProcessor {
                     }
                     if let Some(xim) = self.xim.as_mut() {
                         xim.set_ime_allowed(win, allowed);
+                        self.xim_needs_poll = true;
                     }
                     self.collect_ime_events();
                     if !allowed {
@@ -160,8 +184,12 @@ impl X11EventProcessor {
     pub(crate) fn collect_xim_queue(&mut self) {
         let drained = match self.xim.as_mut() {
             Some(xim) => xim.drain_xim_events(),
-            None => return,
+            None => {
+                self.xim_needs_poll = false;
+                return;
+            }
         };
+        self.xim_needs_poll = false;
         for item in drained {
             let win = match &item {
                 XimDrainedEvent::Commit(w, _) => *w,
@@ -182,7 +210,9 @@ impl X11EventProcessor {
         mut emit: impl FnMut(WindowId, WindowEvent),
     ) {
         self.process_ime_requests();
-        self.collect_xim_queue();
+        if self.xim_needs_poll {
+            self.collect_xim_queue();
+        }
 
         let ime_count = self.pending_ime_events.len();
         for _ in 0..ime_count {
@@ -274,11 +304,27 @@ impl X11EventProcessor {
             XrbEvent::ConfigureNotify(ev) => self.on_configure_notify(&ev, windows),
             XrbEvent::ReparentNotify(ev) => self.on_reparent_notify(&ev, windows),
             XrbEvent::MapNotify(ev) => {
-                if let Some(win) = windows.get(&ev.window).and_then(Weak::upgrade) {
-                    if let Some(action) = apply_map_notify_state(&win.state, &ev) {
-                        win.redraw_requested.store(true, std::sync::atomic::Ordering::Release);
-                        win.finish_mapped_or_visible(action);
+                if let Some(win) = windows.get(&ev.window).and_then(Weak::upgrade)
+                    && let Some(action) = apply_map_notify_state(&win.state, &ev)
+                {
+                    if matches!(action, X11MapOrVisibleAction::Apply { .. }) {
+                        self.update_window_occlusion(&win, MAP_CLEAR_OCCLUSION_MASK, false);
+                        if !win.is_minimized() {
+                            win.redraw_requested.store(true, Ordering::Release);
+                        }
                     }
+                    win.finish_mapped_or_visible(action);
+                }
+            }
+            XrbEvent::UnmapNotify(ev) => {
+                if let Some(win) = windows.get(&ev.window).and_then(Weak::upgrade)
+                    && let Some(occluded) =
+                        apply_unmap_notify_state(&win.state, &win.hidden_state, &ev)
+                {
+                    self.events_sink.push_window_event(
+                        WindowEvent::Occluded(occluded),
+                        make_window_id(ev.window),
+                    );
                 }
             }
             XrbEvent::DestroyNotify(ev) => {
@@ -287,6 +333,7 @@ impl X11EventProcessor {
                 self.on_dnd_window_destroyed(ev.window);
                 if let Some(xim) = self.xim.as_mut() {
                     xim.remove_context(ev.window);
+                    self.xim_needs_poll = true;
                 }
                 if windows.contains_key(&ev.window) {
                     self.events_sink
@@ -296,7 +343,11 @@ impl X11EventProcessor {
             XrbEvent::PropertyNotify(ev) => self.on_property_notify(&ev, windows),
             XrbEvent::VisibilityNotify(ev) => {
                 if let Some(win) = windows.get(&ev.window).and_then(Weak::upgrade) {
-                    win.on_mapped_or_visible();
+                    let obscured = visibility_notify_obscured(&ev);
+                    self.update_window_occlusion(&win, OCCLUDED_OBSCURED, obscured);
+                    if !obscured {
+                        win.on_mapped_or_visible();
+                    }
                 }
             }
             XrbEvent::Expose(ev) => {
@@ -306,8 +357,14 @@ impl X11EventProcessor {
                     }
                 }
             }
-            XrbEvent::KeyPress(ev) => self.on_key_event(&ev, true, windows),
-            XrbEvent::KeyRelease(ev) => self.on_key_event(&ev, false, windows),
+            XrbEvent::KeyPress(ev) => {
+                self.on_key_event(&ev, true, windows);
+                self.mark_xim_dirty();
+            }
+            XrbEvent::KeyRelease(ev) => {
+                self.on_key_event(&ev, false, windows);
+                self.mark_xim_dirty();
+            }
             XrbEvent::XinputButtonPress(ev) => self.on_xi_button(&ev, true, windows),
             XrbEvent::XinputButtonRelease(ev) => self.on_xi_button(&ev, false, windows),
             XrbEvent::XinputMotion(ev) => self.on_xi_motion(&ev, windows),
@@ -328,8 +385,14 @@ impl X11EventProcessor {
                     );
                 }
             }
-            XrbEvent::XinputFocusIn(ev) => self.on_xi_focus_in(&ev, windows),
-            XrbEvent::XinputFocusOut(ev) => self.on_xi_focus_out(&ev, windows),
+            XrbEvent::XinputFocusIn(ev) => {
+                self.on_xi_focus_in(&ev, windows);
+                self.mark_xim_dirty();
+            }
+            XrbEvent::XinputFocusOut(ev) => {
+                self.on_xi_focus_out(&ev, windows);
+                self.mark_xim_dirty();
+            }
             XrbEvent::XinputTouchBegin(ev) => self.on_xi_touch(&ev, TouchPhase::Started, windows),
             XrbEvent::XinputTouchUpdate(ev) => self.on_xi_touch(&ev, TouchPhase::Moved, windows),
             XrbEvent::XinputTouchEnd(ev) => self.on_xi_touch(&ev, TouchPhase::Ended, windows),
@@ -404,7 +467,9 @@ impl X11EventProcessor {
             }
             _ => {}
         }
-        self.collect_xim_queue();
+        if self.xim_needs_poll {
+            self.collect_xim_queue();
+        }
     }
 
     fn reload_keymap_from_x11(&mut self) {
@@ -519,14 +584,51 @@ impl X11EventProcessor {
             self.process_dpi_change(windows);
         } else if ev.atom == atoms._NET_SUPPORTED {
             self.xconn.refresh_supported_hints();
-        } else if ev.atom == atoms._NET_WM_STATE
-            || ev.atom == atoms._NET_WM_ALLOWED_ACTIONS
+        } else if ev.atom == atoms._NET_WM_STATE {
+            let Some(win) = windows.get(&ev.window).and_then(Weak::upgrade) else {
+                return;
+            };
+            let hidden = ev.state != xproto::Property::DELETE
+                && self
+                    .xconn
+                    .get_property_u32(ev.window, atoms._NET_WM_STATE, xproto::AtomEnum::ATOM.into())
+                    .is_some_and(|s| s.contains(&atoms._NET_WM_STATE_HIDDEN));
+            self.update_window_occlusion(&win, HIDDEN_EWMH, hidden);
+            win.mark_wm_state_changed();
+            if !win.is_minimized() {
+                win.redraw_requested.store(true, Ordering::Release);
+            }
+        } else if ev.atom == atoms.WM_STATE {
+            let Some(win) = windows.get(&ev.window).and_then(Weak::upgrade) else {
+                return;
+            };
+            let iconic = ev.state != xproto::Property::DELETE
+                && self
+                    .xconn
+                    .get_property_u32(ev.window, atoms.WM_STATE, xproto::AtomEnum::ANY.into())
+                    .is_some_and(|s| s.first() == Some(&WM_STATE_ICONIC));
+            self.update_window_occlusion(&win, HIDDEN_ICONIC, iconic);
+        } else if ev.atom == atoms._NET_WM_ALLOWED_ACTIONS
             || ev.atom == atoms._GTK_EDGE_CONSTRAINTS
             || ev.atom == atoms._NET_FRAME_EXTENTS
         {
             if let Some(win) = windows.get(&ev.window).and_then(Weak::upgrade) {
                 win.mark_wm_state_changed();
-                win.redraw_requested.store(true, std::sync::atomic::Ordering::Release);
+                if !win.is_minimized() {
+                    win.redraw_requested.store(true, Ordering::Release);
+                }
+            }
+        }
+    }
+
+    fn update_window_occlusion(&mut self, win: &X11WindowInner, flag: u8, on: bool) {
+        if let Some(occluded) = win.set_hidden_flag(flag, on) {
+            self.events_sink.push_window_event(
+                WindowEvent::Occluded(occluded),
+                make_window_id(win.xwindow),
+            );
+            if !occluded {
+                win.redraw_requested.store(true, Ordering::Release);
             }
         }
     }
@@ -588,6 +690,31 @@ pub(crate) fn apply_reparent_notify_state(
     let mut st = state.lock().unwrap();
     st.parent = ev.parent;
     st.has_focus
+}
+
+/// Returns `true` when `VisibilityNotify` reports `VisibilityFullyObscured` (`2`).
+#[inline]
+pub(crate) const fn visibility_notify_obscured(ev: &xproto::VisibilityNotifyEvent) -> bool {
+    ev.state == VISIBILITY_FULLY_OBSCURED
+}
+
+/// Filters `UnmapNotify` to non-synthetic events for the window itself (`ev.event == ev.window`),
+/// clears stale `OCCLUDED_OBSCURED`, and while visible (`Visibility != No`) sets
+/// `HIDDEN_UNMAPPED`, returning `Some(true)` when the window transitions into occlusion.
+pub(crate) fn apply_unmap_notify_state(
+    state: &Mutex<X11WindowState>,
+    hidden_state: &AtomicU8,
+    ev: &xproto::UnmapNotifyEvent,
+) -> Option<bool> {
+    if (ev.response_type & X11_SEND_EVENT_MASK) != 0 || ev.event != ev.window {
+        return None;
+    }
+    hidden_state.fetch_and(!OCCLUDED_OBSCURED, Ordering::AcqRel);
+    let guard = state.lock().unwrap();
+    if guard.visibility == Visibility::No {
+        return None;
+    }
+    update_hidden_flag(hidden_state, HIDDEN_UNMAPPED, true)
 }
 
 /// Filters `MapNotify` to the window itself (`ev.event == ev.window`) and advances visibility

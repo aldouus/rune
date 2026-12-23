@@ -7,7 +7,7 @@ use super::*;
 /// Single-pass byte classification of source text at the top of `layout_with_scratch`, avoiding
 /// redundant full-string ASCII / tab / newline scans across PUA, zero-spacing, script, route,
 /// language, fallback, symbol-spacing, and mono-quantization gates.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TextScanFlags {
     pub(crate) is_ascii: bool,
     pub(crate) is_ascii_or_ui_punct: bool,
@@ -31,8 +31,22 @@ impl TextScanFlags {
         let (mut may_have_cjk_lang, mut may_have_guarded_symbol) = (false, false);
         let (mut non_ui_punct, mut non_ext_punct) = (false, false);
         let (mut ui_punct_mask, mut ext_punct_mask) = (0u16, 0u16);
+        const LO: u64 = 0x0101_0101_0101_0101;
+        const HI: u64 = 0x8080_8080_8080_8080;
         let mut i = 0;
         while i < bytes.len() {
+            for c in bytes[i..].chunks_exact(8) {
+                let w = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+                let bad = (w | w.wrapping_add(LO) | w.wrapping_sub(LO * 0x20)) & HI;
+                if bad != 0 {
+                    i += (bad.trailing_zeros() >> 3) as usize;
+                    break;
+                }
+                i += 8;
+            }
+            if i >= bytes.len() {
+                break;
+            }
             let b = bytes[i];
             if b < 0x80 {
                 if b < 0x20 || b == 0x7F {
@@ -82,6 +96,143 @@ impl TextScanFlags {
             ext_punct_mask,
             has_ctrl, first_tab, has_newline,
             has_para_break: has_newline || has_para_sep, may_have_cjk_lang, may_have_guarded_symbol,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn analysis_hint(self) -> crate::engine::analyze::AnalysisScanHint {
+        let ok = !self.has_ctrl && self.first_tab.is_none();
+        crate::engine::analyze::AnalysisScanHint {
+            is_plain_ascii: self.is_ascii && ok,
+            is_plain_ascii_or_ext_punct: self.is_ascii_or_ext_punct && ok,
+            has_newline: self.has_newline,
+            ext_punct_mask: self.ext_punct_mask, compact: false,
+        }
+    }
+}
+
+/// Populates `ranges` via `zero_spacing_ranges_into` once when `!*ready`.
+#[inline]
+pub(super) fn ensure_zero_spacing(
+    text: &str,
+    scan: TextScanFlags,
+    ranges: &mut Vec<Range<usize>>,
+    ready: &mut bool,
+) {
+    if !*ready {
+        zero_spacing_ranges_into(text, scan.is_ascii_or_ext_punct, ranges);
+        *ready = true;
+    }
+}
+
+/// Populates `scratch.zero_spacing` before `prepare_pre_trak` only when its eligibility guard
+/// can reach `scratch.zero_spacing.is_empty()`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(super) fn ensure_pre_trak_zero_spacing(
+    scan: TextScanFlags,
+    text: &str,
+    is_secret: bool,
+    first_tab: Option<usize>,
+    spans: &[Span],
+    flat_styles: &[crate::SpanStyle],
+    no_inline_extras: bool,
+    inline_boxes: &[crate::InlineBoxRun],
+    system: bool,
+    mono_style: bool,
+    base_trak: f32,
+    ranges: &mut Vec<Range<usize>>,
+    ready: &mut bool,
+) {
+    if !*ready
+        && !scan.is_ascii
+        && !text.is_empty()
+        && !is_secret
+        && first_tab.is_none()
+        && spans.is_empty()
+        && flat_styles.is_empty()
+        && no_inline_extras
+        && inline_boxes.is_empty()
+        && !system
+        && !mono_style
+        && base_trak == 0.0
+        && !scan.may_have_guarded_symbol
+    {
+        ensure_zero_spacing(text, scan, ranges, ready);
+    }
+}
+
+/// Pushes per-span `LineHeightMode` overrides from `flat_styles` into `arena` (device px).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_span_line_height_modes(
+    arena: &mut super::compose::SpanArena,
+    text: &str,
+    flat_styles: &[crate::SpanStyle],
+    resized_ranges: &[Range<usize>],
+    paragraph_mode: LineHeightMode,
+    line_px: f32,
+    rel_ratio: f32,
+    scale: f32,
+) {
+    use super::compose::Prop;
+    use crate::engine::{LineHeight, VerticalAlign};
+    let abs_px = line_px * scale;
+    for s in flat_styles {
+        let Some(mode) = s.span_line_height_mode() else { continue };
+        let start = (s.start() as usize).min(text.len());
+        let end = (s.end() as usize).min(text.len());
+        if start >= end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+            continue;
+        }
+        let range = start..end;
+        match mode {
+            LineHeightMode::Relative => {
+                arena.push(range.clone(), Prop::LineHeight(LineHeight::Absolute(abs_px)));
+                for rr in resized_ranges {
+                    let lo = rr.start.max(range.start);
+                    let hi = rr.end.min(range.end);
+                    if lo < hi {
+                        arena.push(
+                            lo..hi,
+                            Prop::LineHeight(LineHeight::FontSizeRelative(rel_ratio)),
+                        );
+                    }
+                }
+                if paragraph_mode == LineHeightMode::TopAligned {
+                    arena.push(range, Prop::VerticalAlign(VerticalAlign::BASELINE));
+                }
+            }
+            LineHeightMode::Absolute => {
+                arena.push(range.clone(), Prop::LineHeight(LineHeight::Absolute(abs_px)));
+                if paragraph_mode == LineHeightMode::TopAligned {
+                    arena.push(range, Prop::VerticalAlign(VerticalAlign::BASELINE));
+                }
+            }
+            LineHeightMode::FontMetrics => {
+                arena.push(range.clone(), Prop::LineHeight(LineHeight::MetricsRelative(1.0)));
+                if paragraph_mode == LineHeightMode::TopAligned {
+                    arena.push(range, Prop::VerticalAlign(VerticalAlign::BASELINE));
+                }
+            }
+            LineHeightMode::TopAligned => {
+                arena.push(range.clone(), Prop::LineHeight(LineHeight::Absolute(abs_px)));
+                arena.push(range, Prop::VerticalAlign(VerticalAlign::TOP));
+            }
+        }
+    }
+}
+
+/// Pushes `no_wrap` `TextWrap(false)` ranges matching `prepare::push_no_wrap` so emergency breaks
+/// under `wrap_anywhere` never split inside a no-wrap range.
+pub(super) fn push_no_wrap_props(
+    arena: &mut super::compose::SpanArena,
+    text: &str,
+    no_wrap: &[(usize, usize)],
+) {
+    for &(start, end) in no_wrap {
+        let last_rel = crate::segmenter::prev_grapheme_boundary(&text[start..end], end - start);
+        if last_rel > 0 {
+            arena.push(start..start + last_rel, super::compose::Prop::TextWrap(false));
         }
     }
 }
@@ -197,6 +348,38 @@ impl TextSystem {
                 .iter()
                 .any(|r| r.byte_start < r.byte_end && r.font_size / scale <= 0.0)
     }
+
+    /// Populates `ranges` before `resolve_exact_spacings` whenever its untracked skip cannot fire.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub(super) fn ensure_exact_zero_spacing(
+        &mut self,
+        layout: &BrokenParagraph,
+        text: &str,
+        scan: TextScanFlags,
+        applied_pre_exact: bool,
+        given_map_empty: bool,
+        base_trak: f32,
+        base_spacing: f32,
+        style_size: f32,
+        scale: f32,
+        ranges: &mut Vec<Range<usize>>,
+        ready: &mut bool,
+    ) {
+        if *ready {
+            return;
+        }
+        let can_skip = !applied_pre_exact
+            && given_map_empty
+            && base_trak == 0.0
+            && style_size > 0.0
+            && scale.is_finite()
+            && scale > 0.0
+            && !self.runs_need_exact_spacing(layout, base_spacing, scale);
+        if !can_skip {
+            ensure_zero_spacing(text, scan, ranges, ready);
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn predict_spacing(
         &mut self,
@@ -217,16 +400,12 @@ impl TextSystem {
         } else {
             style.tracking + base_trak
         };
-        let has_font_span = spans
-            .iter()
-            .any(|s| s.mono || s.italic || s.weight.is_some() || s.size.is_some());
+        let has_font_span = spans.iter().any(Span::affects_shaping);
         if has_font_span {
             scratch.dirty |= DIRTY_SPAN_SPACING;
             scratch.span_spacing.clear();
             scratch.span_spacing.extend(spans.iter().map(|s| {
-                if !(s.start < s.end
-                    && (s.mono || s.italic || s.weight.is_some() || s.size.is_some()))
-                {
+                if !(s.start < s.end && s.affects_shaping()) {
                     return None;
                 }
                 let sz = s.size.unwrap_or(style.size);
@@ -351,20 +530,15 @@ impl TextSystem {
         sans_tail_len: usize,
         mono: &[FontFamilyName<'static>],
         mono_tail_len: usize,
-        preferred_emoji: &[String],
-        selected_emoji_mono: &[String],
-        selected_emoji_sans: &[String],
         keyboard_families: &[String],
     ) {
-        let math = self.font_state.math.as_deref().unwrap_or(&[]);
-        let emoji = self.font_state.emoji.as_slice();
-        // Routed clusters try their preferred font(s) first, then the run's own stack (mono spans
-        // included). For `Route::Emoji`, any colour emoji family explicitly selected by the app
-        // precedes the system emoji fallback so monochrome text fonts still cannot steal emoji.
-        // Each of the six {math, emoji, keyboard} × {sans, mono} stacks is built at most once.
         if scratch.routes.is_empty() {
             return;
         }
+        let math = self.font_state.math.as_deref().unwrap_or(&[]);
+        // Routed clusters try their preferred font(s) first, then the run's own stack (mono spans
+        // included). `Route::Emoji` is populated separately in `route_emoji_stacks` so coalesced
+        // emoji split at span-family boundaries and preserve inline `SpanFamily` colour fonts.
         scratch.dirty |= DIRTY_STACKS;
         for s in &mut scratch.stacks {
             s.clear();
@@ -396,48 +570,7 @@ impl TextSystem {
                     }
                     scratch.routed.push((range.clone(), stack));
                 }
-                Route::Emoji => {
-                    let selected = if mono_span {
-                        selected_emoji_mono
-                    } else {
-                        selected_emoji_sans
-                    };
-                    if preferred_emoji.is_empty() && selected.is_empty() && emoji.is_empty() {
-                        continue;
-                    }
-                    let stack = 2 + mono_span as usize;
-                    if scratch.stacks[stack].is_empty() {
-                        let (base, base_tail) = if mono_span { (mono, mono_tail_len) } else { (sans, sans_tail_len) };
-                        scratch.stacks[stack].extend(
-                            preferred_emoji
-                                .iter()
-                                .map(|name| {
-                                    FontFamilyName::Named(std::borrow::Cow::Owned(name.clone()))
-                                })
-                                .chain(
-                                    selected
-                                        .iter()
-                                        .filter(|name| !preferred_emoji.iter().any(|p| p == *name))
-                                        .map(|name| {
-                                            FontFamilyName::Named(std::borrow::Cow::Owned(
-                                                name.clone(),
-                                            ))
-                                        }),
-                                )
-                                .chain(
-                                    emoji
-                                        .iter()
-                                        .filter(|name| !preferred_emoji.iter().any(|p| p == **name))
-                                        .map(|&name| {
-                                            FontFamilyName::Named(std::borrow::Cow::Borrowed(name))
-                                        }),
-                                )
-                                .chain(base.iter().cloned()),
-                        );
-                        scratch.stack_primary_lens[stack] = scratch.stacks[stack].len().saturating_sub(base_tail);
-                    }
-                    scratch.routed.push((range.clone(), stack));
-                }
+                Route::Emoji => {}
                 Route::Keyboard => {
                     if keyboard_families.is_empty() {
                         continue;

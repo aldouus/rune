@@ -461,6 +461,8 @@ impl TextSystem {
     pub fn cached_layout_bytes(&self) -> u64 { 0 }
     pub fn cached_elision_count(&self) -> usize { 0 }
     pub fn layout_id(&self, _layout: &Rc<BrokenParagraph>) -> Option<LayoutId> { None }
+    #[doc(hidden)]
+    pub fn ensure_layout_id(&self, _layout: &Rc<BrokenParagraph>) {}
     pub fn restamp_for_test(&mut self, _layout: &Rc<BrokenParagraph>) {}
     pub fn forget_stamp_for_test(&mut self, _layout: &Rc<BrokenParagraph>) {}
     pub fn tabular_template_count(&self) -> usize { 0 }
@@ -475,6 +477,8 @@ impl TextSystem {
     pub fn retire_text_layout(&mut self, _layout: TextLayout) {}
     #[doc(hidden)]
     pub fn park_culled_layout(&mut self, _layout: TextLayout) {}
+    #[doc(hidden)]
+    pub fn fits_cached_width(&self, _layout: &BrokenParagraph, _max_width: f32) -> bool { false }
     pub fn step_retired_paragraphs(&mut self, _budget: Duration) -> bool { false }
     pub fn flush_retired_paragraphs(&mut self) {}
 

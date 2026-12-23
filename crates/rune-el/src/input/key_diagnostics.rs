@@ -106,7 +106,7 @@ fn env_strict_keys() -> bool {
 
 #[cold]
 #[inline(never)]
-#[track_caller]
+#[cfg_attr(any(debug_assertions, not(target_arch = "wasm32")), track_caller)]
 fn panic_on_duplicates(duplicates: &[DuplicateKey]) -> ! {
     let first = &duplicates[0];
     let extra = duplicates.len().saturating_sub(1);
@@ -131,7 +131,7 @@ fn panic_on_duplicates(duplicates: &[DuplicateKey]) -> ! {
 /// Per-runtime sibling key diagnostic state: records duplicate sibling keys for every commit,
 /// collects opt-in `--tree` key warnings, and enforces opt-in strict panic mode
 /// (`Runtime::strict_keys`, `App::strict_keys`, or `RUNE_STRICT_KEYS=1`).
-#[derive(Default)]
+#[derive(Clone, Default)]
 #[doc(hidden)] pub struct KeyDiagnostics {
     /// Opt-in tooling checks (`--tree` / `Runtime::enable_key_warnings`). `None` keeps commits
     /// free of unkeyed-shift warning collection outside debug builds.
@@ -204,7 +204,7 @@ impl KeyDiagnostics {
     }
 
     #[inline]
-    #[track_caller]
+    #[cfg_attr(any(debug_assertions, not(target_arch = "wasm32")), track_caller)]
     #[doc(hidden)] pub fn record_duplicates(&mut self, duplicates: Vec<DuplicateKey>) {
         if !duplicates.is_empty() {
             self.record_duplicates_cold(duplicates);
@@ -212,7 +212,7 @@ impl KeyDiagnostics {
     }
 
     #[inline]
-    #[track_caller]
+    #[cfg_attr(any(debug_assertions, not(target_arch = "wasm32")), track_caller)]
     #[doc(hidden)] pub fn record_virtual_duplicates(
         &mut self,
         parent_path: &str,
@@ -238,7 +238,7 @@ impl KeyDiagnostics {
 
     #[cold]
     #[inline(never)]
-    #[track_caller]
+    #[cfg_attr(any(debug_assertions, not(target_arch = "wasm32")), track_caller)]
     fn record_duplicates_cold(&mut self, duplicates: Vec<DuplicateKey>) {
         if let Some(warnings) = self.warnings.as_mut() {
             warnings.extend(duplicates.iter().map(|d| d.message.clone()));
@@ -365,7 +365,7 @@ impl SeenHashes {
     }
 
     fn check_slice_fused_stamped(&mut self, stamp: u16, used: usize, kids: &[El]) -> Option<usize> {
-        #[inline(always)]
+        #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
         fn scan(kids: &[El], mut ins: impl FnMut(u64) -> bool) -> Option<usize> {
             let mut first_deep = kids.len();
             for (i, c) in kids.iter().enumerate() {
@@ -411,7 +411,7 @@ fn key_seen_before(prev: &[El], needle: &El) -> bool {
 
 enum Shallow { Clean, Dup, Deep }
 
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn check_shallow(c: &El) -> Shallow {
     if !c.cold.is_none() { return Shallow::Deep; }
     match c.children.as_slice() {

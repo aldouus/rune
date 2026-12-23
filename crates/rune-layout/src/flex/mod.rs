@@ -1,31 +1,118 @@
 //! Iterative, concrete, scratch-backed CSS Flexbox solver.
 
 mod align;
+mod auto_height;
 mod basis;
 pub(crate) mod cull;
 mod cull_cache;
 mod fast_col;
 mod fast_row;
 mod flexible;
+#[cfg(test)]
+mod item_pack_fast_tests;
+mod row_cross;
 mod setup;
 
 pub(crate) use cull::step_culled_column;
 pub(crate) use fast_col::{FastColResumeState, step_fast_col};
-pub(crate) use fast_row::{FastRowResumeState, step_fast_row};
-use setup::item_known_dimension_definiteness;
-use setup::{compute_constants, determine_available_space, generate_anonymous_flex_items};
+pub(crate) use fast_row::{FastChild, FastRowResumeState, step_fast_row};
+use setup::{
+    compute_constants, determine_available_space, generate_anonymous_flex_items,
+    item_known_dimension_definiteness,
+};
 
 use crate::geom::{AvailableSpace, MaybeMath, MaybeResolve, Point, Rect, ResolveOrZero, Size};
+use crate::length::Dimension;
 use crate::scratch::{FlexItem, FrameStacks, RectAxisExt, RectAxisSumExt, SizeAxisExt};
 use crate::solver::aspect::{ContainerCtx, resolve_container_size_and_ratio};
 use crate::solver::root::clear_hidden_subtree;
 use crate::solver::{FramePhase, LayoutSolver, StepOutcome};
+use crate::store::SlotMeta;
+use crate::style::LayoutStyle;
 use crate::types::{
-    AlignContent, AlignItems, AlignItemsKeyword, Baselines,
-    BoxGenerationMode, BoxSizing, Direction, FlexDirection, JustifyContent, LayoutInput,
-    LayoutOutput, OofCandidates, OofPositioningArea, Overflow, RequestedAxis, RunMode,
-    SizingMode,
+    AlignContent, AlignItems, AlignItemsKeyword, Baselines, BoxGenerationMode, BoxSizing,
+    Direction, FlexDirection, JustifyContent, LayoutInput, LayoutOutput, OofCandidates,
+    OofPositioningArea, Overflow, RequestedAxis, RunMode, SizingMode,
 };
+
+/// Container box metrics resolved once in `enter_flex` and reused by `fast_col`, `fast_row`, and
+/// `compute_constants` to avoid decoding padding, border, and min/max styles twice.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FlexBoxMetrics {
+    pub(super) padding: Rect<f32>,
+    pub(super) border: Rect<f32>,
+    pub(super) pb_sum: Size<f32>,
+    pub(super) adj: Size<f32>,
+    pub(super) min_size: Size<Option<f32>>,
+    pub(super) max_size: Size<Option<f32>>,
+    pub(super) overflow: Point<Overflow>,
+    pub(super) scrollbar_width: f32,
+    pub(super) box_sizing: BoxSizing,
+    pub(super) direction: Direction,
+    pub(super) has_aspect_ratio: bool,
+    pub(super) aspect_ratio: Option<f32>,
+}
+
+#[cfg_attr(not(feature = "size-lean"), inline(always))]
+fn resolve_flex_box_metrics(
+    st: &LayoutStyle,
+    meta: SlotMeta,
+    ctx: ContainerCtx,
+    parent_size: Size<Option<f32>>,
+) -> (FlexBoxMetrics, Size<Dimension>) {
+    meta.debug_assert_style_flags(st);
+    let overflow = st.overflow();
+    if meta.is_simple_box() || st.is_inline_only() {
+        let padding = if st.inline_padding_is_length() {
+            st.inline_length_padding()
+        } else {
+            st.inline_padding().resolve_or_zero(parent_size.width)
+        };
+        let eff_size = if ctx.sizing_mode == SizingMode::InherentSize {
+            st.inline_size()
+        } else {
+            Size::new(Dimension::AUTO, Dimension::AUTO)
+        };
+        let (min_size, max_size) = if st.inline_minmax_all_auto() {
+            (Size::NONE, Size::NONE)
+        } else {
+            (
+                st.inline_min_size().maybe_resolve(parent_size).maybe_add(Size::ZERO),
+                st.inline_max_size().maybe_resolve(parent_size).maybe_add(Size::ZERO),
+            )
+        };
+        return (
+            FlexBoxMetrics {
+                padding, border: Rect::ZERO, pb_sum: padding.sum_axes() + Size::ZERO,
+                adj: Size::ZERO, min_size, max_size,
+                overflow, scrollbar_width: 0.0, box_sizing: BoxSizing::BorderBox,
+                direction: Direction::Ltr, has_aspect_ratio: false, aspect_ratio: None,
+            },
+            eff_size,
+        );
+    }
+    let padding = st.padding().resolve_or_zero(parent_size.width);
+    let raw_aspect = st.aspect_ratio();
+    let (eff_size, aspect_ratio) = if ctx.sizing_mode == SizingMode::InherentSize {
+        resolve_container_size_and_ratio(st, ctx)
+    } else {
+        (Size::new(Dimension::AUTO, Dimension::AUTO), raw_aspect.filter(|&r| r.is_finite() && r > 0.0))
+    };
+    let border = st.border().resolve_or_zero(parent_size.width);
+    let pb_sum = padding.sum_axes() + border.sum_axes();
+    let box_sizing = st.box_sizing();
+    let adj = if box_sizing == BoxSizing::ContentBox { pb_sum } else { Size::ZERO };
+    (
+        FlexBoxMetrics {
+            padding, border, pb_sum, adj,
+            min_size: st.min_size().maybe_resolve(parent_size).maybe_apply_aspect_ratio(aspect_ratio).maybe_add(adj),
+            max_size: st.max_size().maybe_resolve(parent_size).maybe_apply_aspect_ratio(aspect_ratio).maybe_add(adj),
+            overflow, scrollbar_width: st.scrollbar_width(), box_sizing, direction: st.direction(),
+            has_aspect_ratio: raw_aspect.is_some(), aspect_ratio,
+        },
+        eff_size,
+    )
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct AlgoConstants {
@@ -128,7 +215,6 @@ enum FlexStep {
 #[derive(Debug, Clone)]
 pub(crate) struct FlexResumeState {
     pub(super) node: crate::store::SlotId,
-    pub(super) ctx: ContainerCtx,
     pub(super) input: LayoutInput,
     pub(super) constants: AlgoConstants,
     pub(super) available_space: Size<AvailableSpace>,
@@ -178,27 +264,25 @@ pub(crate) fn enter_flex(
 ) -> (Option<FramePhase>, StepOutcome) {
     let idx = node.0 as usize;
     let st = &solver.store.styles[idx];
-    let (eff_size, aspect_ratio) = resolve_container_size_and_ratio(st, ctx);
+    let (metrics, eff_size) = resolve_flex_box_metrics(st, solver.store.meta[idx], ctx, inputs.parent_size);
     let whole_col = st.whole_rows_column();
-    let padding = st.padding().resolve_or_zero(inputs.parent_size.width);
-    let border = st.border().resolve_or_zero(inputs.parent_size.width);
-    let pb_sum = padding.sum_axes() + border.sum_axes();
-    let adj = if st.box_sizing() == BoxSizing::ContentBox { pb_sum } else { Size::ZERO };
-
-    let min_size = st.min_size().maybe_resolve(inputs.parent_size).maybe_apply_aspect_ratio(aspect_ratio).maybe_add(adj);
-    let max_size = st.max_size().maybe_resolve(inputs.parent_size).maybe_apply_aspect_ratio(aspect_ratio).maybe_add(adj);
     let clamped_style = if inputs.sizing_mode == SizingMode::InherentSize {
-        eff_size.maybe_resolve(inputs.parent_size).maybe_apply_aspect_ratio(aspect_ratio).maybe_add(adj).maybe_clamp(min_size, max_size)
+        eff_size
+            .maybe_resolve(inputs.parent_size)
+            .maybe_apply_aspect_ratio(metrics.aspect_ratio)
+            .maybe_add(metrics.adj)
+            .maybe_clamp(metrics.min_size, metrics.max_size)
     } else {
         Size::NONE
     };
-    let mm_def = min_size.zip_map(max_size, |a, b| match (a, b) {
+    let mm_def = metrics.min_size.zip_map(metrics.max_size, |a, b| match (a, b) {
         (Some(a), Some(b)) if b <= a => Some(a),
         _ => None,
     });
-    let mut styled_known = inputs.known_dimensions.or(mm_def.or(clamped_style).maybe_max(pb_sum));
+    let mut styled_known =
+        inputs.known_dimensions.or(mm_def.or(clamped_style).maybe_max(metrics.pb_sum));
     if inputs.run_mode == RunMode::ComputeSize {
-        let overflow = st.overflow();
+        let overflow = metrics.overflow;
         // Only `Overflow::Scroll` axes collapse on `MinContent` probes (`Overflow` has no `Auto`
         // variant here); `Overflow::Hidden` and `Clip` keep their intrinsic `min-content` size,
         // while zero automatic minimum size stays handled by `overflow_auto_min`.
@@ -209,22 +293,25 @@ pub(crate) fn enter_flex(
             && inputs.available_space.height == AvailableSpace::MinContent
             && overflow.y == Overflow::Scroll;
         if scroll_min_x || scroll_min_y {
-            let raw_sw = st.scrollbar_width();
-            let sw = if raw_sw.is_finite() { raw_sw.max(0.0) } else { 0.0 };
+            let sw = if metrics.scrollbar_width.is_finite() {
+                metrics.scrollbar_width.max(0.0)
+            } else {
+                0.0
+            };
             if scroll_min_x {
                 let gutter_x = if overflow.y == Overflow::Scroll { sw } else { 0.0 };
                 styled_known.width = Some(
-                    (pb_sum.width + gutter_x)
-                        .maybe_clamp(min_size.width, max_size.width)
-                        .max(pb_sum.width),
+                    (metrics.pb_sum.width + gutter_x)
+                        .maybe_clamp(metrics.min_size.width, metrics.max_size.width)
+                        .max(metrics.pb_sum.width),
                 );
             }
             if scroll_min_y {
                 let gutter_y = if overflow.x == Overflow::Scroll { sw } else { 0.0 };
                 styled_known.height = Some(
-                    (pb_sum.height + gutter_y)
-                        .maybe_clamp(min_size.height, max_size.height)
-                        .max(pb_sum.height),
+                    (metrics.pb_sum.height + gutter_y)
+                        .maybe_clamp(metrics.min_size.height, metrics.max_size.height)
+                        .max(metrics.pb_sum.height),
                 );
             }
         }
@@ -252,7 +339,7 @@ pub(crate) fn enter_flex(
                 &mut solver.store.scroll_cull_targets,
                 node,
                 vp_h,
-                padding.top + border.top,
+                metrics.padding.top + metrics.border.top,
             );
         }
         if let Some(tidx) = solver.store.scroll_cull_targets.iter().position(|t| t.list_slot == node) {
@@ -270,28 +357,20 @@ pub(crate) fn enter_flex(
     if !is_cull_target {
         match solver.store.styles[idx].flex_direction() {
             FlexDirection::Row => {
-                if let Some((st, oc)) = fast_row::try_enter_fast_row(solver, node, eff_inputs, ctx) {
-                    return match (st, oc) {
-                        (None, done @ StepOutcome::Done(_)) => (None, done),
-                        (Some(rs), push @ StepOutcome::PushChild { .. }) => (Some(frames.push_fast_row(rs)), push),
-                        _ => unreachable!(),
-                    };
+                if let Some(res) = fast_row::try_enter_fast_row(solver, frames, node, eff_inputs, &metrics) {
+                    return res;
                 }
             }
             FlexDirection::Column => {
-                if let Some((st, oc)) = fast_col::try_enter_fast_col(solver, node, eff_inputs, ctx, whole_col) {
-                    return match (st, oc) {
-                        (None, done @ StepOutcome::Done(_)) => (None, done),
-                        (Some(cs), push @ StepOutcome::PushChild { .. }) => (Some(frames.push_fast_col(cs)), push),
-                        _ => unreachable!(),
-                    };
+                if let Some(res) = fast_col::try_enter_fast_col(solver, frames, node, eff_inputs, &metrics, whole_col) {
+                    return res;
                 }
             }
             _ => {}
         }
     }
 
-    let constants = compute_constants(&solver.store.styles[idx], ctx, styled_known, kd_def, inputs.parent_size, inputs.available_space);
+    let constants = compute_constants(&solver.store.styles[idx], &metrics, styled_known, kd_def, inputs.available_space);
     let item_base = solver.store.scratch.flex_items.len() as u32;
     let line_base = solver.store.scratch.flex_lines.len() as u32;
     generate_anonymous_flex_items(solver, node, ctx, &constants, whole_col);
@@ -300,7 +379,6 @@ pub(crate) fn enter_flex(
 
     let mut state = FlexResumeState {
         node,
-        ctx,
         input: eff_inputs,
         constants,
         available_space,
@@ -321,7 +399,7 @@ pub(crate) fn enter_flex(
     };
     match step_flex(solver, &mut state, None) {
         StepOutcome::Done(out) => (None, StepOutcome::Done(out)),
-        push @ StepOutcome::PushChild { .. } => (Some(frames.push_flex(state)), push),
+        push @ (StepOutcome::PushChild { .. } | StepOutcome::PushUncachedChild { .. }) => (Some(frames.push_flex(state)), push),
     }
 }
 
@@ -417,7 +495,7 @@ pub(crate) fn step_flex(
                         return early;
                     }
                     for it in &mut solver.store.scratch.flex_items[s.item_base as usize..s.item_end as usize] {
-                        it.frozen = false;
+                        it.set_frozen(false);
                     }
                     s.step = start_resolve_flex(solver, s.line_base);
                 } else {
@@ -449,7 +527,7 @@ pub(crate) fn step_flex(
                     let (items, lines) = (&mut sc.flex_items, &mut sc.flex_lines[lb..le]);
                     align::calculate_cross_size(items, lines, s.input.known_dimensions, &s.constants);
                     align::handle_align_content_stretch(lines, s.input.known_dimensions, &s.constants);
-                    align::determine_used_cross_size(&solver.store.styles, s.ctx, s.node, s.in_whole_rows_col, items, lines, &s.constants);
+                    align::determine_used_cross_size(items, lines, &s.constants);
                     align::distribute_remaining_free_space(items, lines, &s.constants);
                     align::resolve_cross_axis_auto_margins(items, lines, &s.constants);
                     align::determine_container_cross_size(lines, s.input.known_dimensions, &mut s.constants)
