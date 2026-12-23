@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/anomalyco/rune/go"
+import "github.com/aldouus/rune/go"
 
 // Dimensions and spacing use logical points.
 func (e Element) Width(v float32) Element         { return e.set("w", v) }

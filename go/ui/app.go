@@ -3,7 +3,7 @@ package ui
 import (
 	"errors"
 
-	"github.com/anomalyco/rune/go"
+	"github.com/aldouus/rune/go"
 )
 
 // NewApp renders view immediately, then after each handled event. Use one

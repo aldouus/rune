@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/anomalyco/rune/go"
+	"github.com/aldouus/rune/go"
 )
 
 // Renderer reconciles successive views for one host. Its zero value is ready

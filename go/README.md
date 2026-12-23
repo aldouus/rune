@@ -57,8 +57,8 @@ Use `--release` and link `target/release` to retain panic unwinding.
 Use a local module replacement for this checkout. Run these commands in a separate Go module.
 
 ```sh
-go mod edit -require=github.com/anomalyco/rune/go@v0.0.0
-go mod edit -replace=github.com/anomalyco/rune/go=../rune/go
+go mod edit -require=github.com/aldouus/rune/go@v0.0.0
+go mod edit -replace=github.com/aldouus/rune/go=../rune/go
 ```
 
 Adjust the relative path to your checkout. Build the Rust archive there first.
@@ -73,8 +73,8 @@ import (
     "runtime"
     "strconv"
 
-    "github.com/anomalyco/rune/go"
-    "github.com/anomalyco/rune/go/ui"
+    "github.com/aldouus/rune/go"
+    "github.com/aldouus/rune/go/ui"
 )
 
 func init() { runtime.LockOSThread() }
@@ -296,7 +296,7 @@ The view remains usable after an action fails. The JSON tree cannot issue native
 
 ### Request capture access
 
-Import `github.com/anomalyco/rune/go/media` only when your app needs system capture.
+Import `github.com/aldouus/rune/go/media` only when your app needs system capture.
 Start capture from a user action. Run blocking permission calls on a worker.
 
 - Call `media.RequestMicrophone(ctx)` on Android, iOS or macOS before you open voice.

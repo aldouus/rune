@@ -7,7 +7,7 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/anomalyco/rune/go"
+	"github.com/aldouus/rune/go"
 )
 
 func init() {

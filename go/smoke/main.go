@@ -9,7 +9,7 @@ import (
 	"log"
 	"runtime"
 
-	ui "github.com/anomalyco/rune/go"
+	ui "github.com/aldouus/rune/go"
 )
 
 func init() { runtime.LockOSThread() }

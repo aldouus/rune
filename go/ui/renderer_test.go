@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/anomalyco/rune/go"
+	"github.com/aldouus/rune/go"
 )
 
 func render(t *testing.T, r *Renderer, view Element) rune.Patch {

@@ -6,7 +6,7 @@ package ui
 import (
 	"slices"
 
-	"github.com/anomalyco/rune/go"
+	"github.com/aldouus/rune/go"
 )
 
 // Element describes one node. A zero Element is an optional child.

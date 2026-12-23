@@ -4,8 +4,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/anomalyco/rune/go"
-	"github.com/anomalyco/rune/go/ui"
+	"github.com/aldouus/rune/go"
+	"github.com/aldouus/rune/go/ui"
 )
 
 type Counter struct {

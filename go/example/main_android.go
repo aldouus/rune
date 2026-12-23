@@ -5,7 +5,7 @@ import "C"
 import (
 	"unsafe"
 
-	"github.com/anomalyco/rune/go"
+	"github.com/aldouus/rune/go"
 )
 
 //export JNI_OnLoad

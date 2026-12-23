@@ -6,7 +6,7 @@ import (
 	"log"
 	"unsafe"
 
-	"github.com/anomalyco/rune/go"
+	"github.com/aldouus/rune/go"
 )
 
 //export GoRuneView

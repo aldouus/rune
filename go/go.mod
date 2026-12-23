@@ -1,3 +1,3 @@
-module github.com/anomalyco/rune/go
+module github.com/aldouus/rune/go
 
 go 1.23
