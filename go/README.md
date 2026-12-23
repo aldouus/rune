@@ -4,7 +4,37 @@ The [counter](example/app.go) uses one Go view on desktop, iOS, Android, and the
 Go owns the state, navigation, and business logic.
 Rust keeps the retained tree, window, layout, text, drawing, motion, accessibility, clipboard, and input methods.
 
-## Run the desktop example
+## Use the prebuilt engine
+
+In your app module, use Go 1.24 or later and a C compiler for your platform.
+The Go tool pins the engine and the Go bindings to the same release.
+
+```sh
+go get -tool github.com/aldouus/rune/go/cmd/rune@v0.1.0
+go tool rune run .
+```
+
+Use `go tool rune build`, `go tool rune test`, or `go tool rune vet` with the usual Go arguments.
+The first command downloads one archive from [GitHub Releases](https://github.com/aldouus/rune/releases/tag/go/v0.1.0).
+The tool checks its SHA-256 digest against the copy in the Go module.
+It reuses the verified files in the user cache under `rune-go` for offline builds.
+
+For packaging, `go tool rune sdk` prints the path to the host SDK.
+Pass a target to get the files for a different platform.
+
+| Target | Files |
+| --- | --- |
+| `darwin-arm64`, `darwin-amd64` | Static library for macOS 14 or later |
+| `linux-amd64`, `windows-amd64` | Static library for GNU Linux or MinGW |
+| `ios` | Rune.xcframework and Swift sources for iOS 17 or later |
+| `android-arm64` | Static library, Kotlin sources, and shrinker rules for Android API 28 or later |
+| `js-wasm` | WebAssembly engine, JavaScript bridge, fonts, and HTML entry point in `web/` |
+
+Mobile apps still need the platform SDK to compile and sign the app.
+For the web, add your own `app.wasm` and the matching Go `wasm_exec.js` to the web files.
+Distribute the included notices with your app.
+
+## Build the desktop example from source
 
 Use Go 1.23 or newer, cgo, Rust, and a C compiler for the same platform.
 See the [Rune build requirements](../README.md#add-it) for platform dependencies.
@@ -54,7 +84,7 @@ Use `--release` and link `target/release` to retain panic unwinding.
 
 ## Create an app
 
-Use a local module replacement for this checkout. Run these commands in a separate Go module.
+Use the prebuilt engine above for a new app. For local Rune development, run these commands in the app module instead.
 
 ```sh
 go mod edit -require=github.com/aldouus/rune/go@v0.0.0
@@ -464,3 +494,19 @@ Use `PressKey`, `ReleaseKey`, and `Back` to test shortcuts and navigation.
 After a web build, run `node go/web/test.mjs` from the repository root with Node 24 or newer.
 This test checks the Rust export and drives the Go module with a simulated canvas host.
 Use a browser to verify actual drawing and input.
+
+## Publish a Go SDK
+
+Install the Rust targets for the platforms above, Xcode, the Android NDK, and the version of wasm-bindgen in Cargo.lock.
+Set `ANDROID_NDK_HOME` to the NDK directory.
+Run the build from a clean checkout. You can also pass individual targets to the script.
+
+```sh
+scripts/build-go-sdk.sh
+(cd target/go-sdk && LC_ALL=C shasum -a 256 rune-go-*.zip) > go/cmd/rune/SHA256SUMS
+```
+
+Set the release in `go/cmd/rune/sdk.go` to the matching `go/vX.Y.Z` tag.
+Commit the checksums with the bindings, then tag that commit.
+Publish the archives and `SHA256SUMS` as assets of that release.
+Use a new version for every change to the archives.
